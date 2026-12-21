@@ -1,0 +1,21 @@
+# Binaries & build outputs
+bin/
+*.exe
+*.out
+coverage.txt
+
+# Local SQLite database & WAL files
+*.db
+*.db-wal
+*.db-shm
+data/
+
+# Environment
+.env
+.env.local
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
