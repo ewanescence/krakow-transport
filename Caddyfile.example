@@ -1,0 +1,16 @@
+# Replace transit.example.com with your domain.
+# Caddy automatically provisions and renews TLS certificates.
+transit.example.com {
+	encode gzip
+
+	# Disable response buffering for Server-Sent Events (/api/events)
+	reverse_proxy app:8080 {
+		flush_interval -1
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+}

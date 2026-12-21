@@ -1,0 +1,31 @@
+services:
+  app:
+    build: .
+    container_name: krakow-transport
+    restart: unless-stopped
+    environment:
+      PORT: "8080"
+      DB_PATH: /data/krakow.db
+      ZTP_BASE_URL: https://gtfs.ztp.krakow.pl
+      RT_POLL_INTERVAL: 15s
+      GTFS_SYNC_INTERVAL: 6h
+      VEHICLE_TTL: 90s
+    volumes:
+      - gtfs-data:/data
+    networks:
+      - caddy
+    # Uncomment for direct local testing without Caddy:
+    # ports:
+    #   - "127.0.0.1:8080:8080"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  gtfs-data:
+
+networks:
+  caddy:
+    external: false
