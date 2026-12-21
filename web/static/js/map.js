@@ -8,47 +8,188 @@ const STYLES = {
   dark: 'https://tiles.openfreemap.org/styles/dark',
 };
 
+// Official City of Kraków & KMK visual identity colors.
 const PALETTE = {
   light: {
-    tram: '#0b5ed7',
-    bus: '#0d9488',
-    night: '#4f46e5',
+    tram: '#0064a7',     // Kraków Signal Blue
+    bus: '#c8102e',      // Kraków Heraldic Red
+    night: '#182436',    // Midnight navy
+    nightBorder: '#ffcc00', // Kraków Gold
     halo: '#ffffff',
     stopFill: '#ffffff',
   },
   dark: {
-    tram: '#3b82f6',
-    bus: '#14b8a6',
-    night: '#818cf8',
+    tram: '#1d82d2',
+    bus: '#e03144',
+    night: '#0b1320',
+    nightBorder: '#ffcc00',
     halo: '#0f172a',
     stopFill: '#0f172a',
   },
 };
 
-function makeArrowIcon(fill, stroke) {
-  const size = 56;
+function drawRoundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function drawTramSilhouette(ctx, cx, cy, color, bodyCutout) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Pantograph diamond hint
+  ctx.beginPath();
+  ctx.moveTo(-6, -11);
+  ctx.lineTo(0, -16);
+  ctx.lineTo(6, -11);
+  ctx.stroke();
+
+  // Body
+  drawRoundRect(ctx, -10.5, -10.5, 21, 20, 4.5);
+  ctx.fill();
+
+  // Windshield cutout
+  ctx.fillStyle = bodyCutout;
+  drawRoundRect(ctx, -7.2, -7.2, 14.4, 7.6, 2);
+  ctx.fill();
+
+  // Headlights
+  ctx.beginPath();
+  ctx.arc(-5, 5, 1.9, 0, Math.PI * 2);
+  ctx.arc(5, 5, 1.9, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Track bogies / feet
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.moveTo(-5.5, 9.5);
+  ctx.lineTo(-8, 13.5);
+  ctx.moveTo(5.5, 9.5);
+  ctx.lineTo(8, 13.5);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawBusSilhouette(ctx, cx, cy, color, bodyCutout) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = color;
+
+  // Side mirrors
+  drawRoundRect(ctx, -13.8, -6.5, 2.8, 5.5, 1.2);
+  ctx.fill();
+  drawRoundRect(ctx, 11, -6.5, 2.8, 5.5, 1.2);
+  ctx.fill();
+
+  // Body
+  drawRoundRect(ctx, -11, -11, 22, 21, 4.5);
+  ctx.fill();
+
+  // Wide windshield
+  ctx.fillStyle = bodyCutout;
+  drawRoundRect(ctx, -7.8, -7.5, 15.6, 8.2, 2);
+  ctx.fill();
+
+  // Headlights
+  ctx.beginPath();
+  ctx.arc(-5.5, 5.5, 2.1, 0, Math.PI * 2);
+  ctx.arc(5.5, 5.5, 2.1, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Wheels
+  ctx.fillStyle = color;
+  drawRoundRect(ctx, -8.5, 9.2, 4.5, 4.2, 1.4);
+  ctx.fill();
+  drawRoundRect(ctx, 4, 9.2, 4.5, 4.2, 1.4);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+// Upright pill badge (116x60 @ 2x -> 58x30 CSS px) with tram/bus icon on left & space for line number on right.
+function makePillBadge(fill, border, fg, mode) {
+  const w = 116;
+  const h = 60;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  // Soft shadow
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,0.28)';
+  ctx.shadowBlur = 7;
+  ctx.shadowOffsetY = 2;
+  drawRoundRect(ctx, 5, 5, w - 10, h - 10, (h - 10) / 2);
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.restore();
+
+  // Crisp border
+  drawRoundRect(ctx, 5, 5, w - 10, h - 10, (h - 10) / 2);
+  ctx.lineWidth = 3.5;
+  ctx.strokeStyle = border;
+  ctx.stroke();
+
+  // Subtle vertical divider separating icon and number
+  ctx.save();
+  ctx.strokeStyle = fg;
+  ctx.globalAlpha = 0.28;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(46, 16);
+  ctx.lineTo(46, h - 16);
+  ctx.stroke();
+  ctx.restore();
+
+  // Distinct mode silhouette icon on the left side
+  if (mode === 'tram') {
+    drawTramSilhouette(ctx, 27, 30.5, fg, fill);
+  } else {
+    drawBusSilhouette(ctx, 27, 30.5, fg, fill);
+  }
+
+  return ctx.getImageData(0, 0, w, h);
+}
+
+// Map-rotated heading chevron (136x136 @ 2x -> 68x68 CSS px) pointing north (rotated by bearing).
+function makeHeadingArrow(fill, stroke) {
+  const size = 136;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d');
   ctx.translate(size / 2, size / 2);
 
-  // Subtle shadow ring
+  // Small crisp triangle sitting just outside the upright pill
   ctx.beginPath();
-  ctx.arc(0, 1, 16, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(0,0,0,0.2)';
-  ctx.fill();
-
-  // Main directional badge
-  ctx.beginPath();
-  ctx.moveTo(0, -21);
-  ctx.lineTo(11, -8);
-  ctx.arc(0, 1, 14.5, -0.56, Math.PI + 0.56, false);
+  ctx.moveTo(0, -61);
+  ctx.lineTo(13, -41);
+  ctx.lineTo(0, -45);
+  ctx.lineTo(-13, -41);
   ctx.closePath();
+
   ctx.fillStyle = fill;
   ctx.fill();
-  ctx.lineWidth = 2.6;
+  ctx.lineWidth = 3.2;
   ctx.strokeStyle = stroke;
+  ctx.lineJoin = 'round';
   ctx.stroke();
 
   return ctx.getImageData(0, 0, size, size);
@@ -117,9 +258,25 @@ export class TransitMap {
   _setupLayers() {
     const pal = PALETTE[this.theme] || PALETTE.light;
 
-    for (const [name, color] of [['veh-tram', pal.tram], ['veh-bus', pal.bus], ['veh-night', pal.night]]) {
+    const badges = [
+      ['badge-tram', pal.tram, pal.halo, '#ffffff', 'tram'],
+      ['badge-bus', pal.bus, pal.halo, '#ffffff', 'bus'],
+      ['badge-night-tram', pal.night, pal.nightBorder, pal.nightBorder, 'tram'],
+      ['badge-night-bus', pal.night, pal.nightBorder, pal.nightBorder, 'bus'],
+    ];
+    for (const [name, fill, border, fg, mode] of badges) {
       if (this.map.hasImage(name)) this.map.removeImage(name);
-      this.map.addImage(name, makeArrowIcon(color, pal.halo), { pixelRatio: 2 });
+      this.map.addImage(name, makePillBadge(fill, border, fg, mode), { pixelRatio: 2 });
+    }
+
+    const arrows = [
+      ['heading-tram', pal.tram, pal.halo],
+      ['heading-bus', pal.bus, pal.halo],
+      ['heading-night', pal.nightBorder, pal.night],
+    ];
+    for (const [name, fill, stroke] of arrows) {
+      if (this.map.hasImage(name)) this.map.removeImage(name);
+      this.map.addImage(name, makeHeadingArrow(fill, stroke), { pixelRatio: 2 });
     }
 
     if (!this.map.getSource('route-shapes')) {
@@ -147,8 +304,8 @@ export class TransitMap {
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': pal.halo,
-          'line-width': 7.5,
-          'line-opacity': 0.85,
+          'line-width': 8,
+          'line-opacity': 0.9,
         },
       });
     }
@@ -160,8 +317,8 @@ export class TransitMap {
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
           'line-color': ['get', 'color'],
-          'line-width': 4.5,
-          'line-opacity': 0.95,
+          'line-width': 4.8,
+          'line-opacity': 0.96,
         },
       });
     }
@@ -173,10 +330,10 @@ export class TransitMap {
         type: 'circle',
         source: 'route-stops',
         paint: {
-          'circle-radius': ['case', ['get', 'focused'], 7.5, 4.5],
+          'circle-radius': ['case', ['get', 'focused'], 8, 5],
           'circle-color': ['case', ['get', 'focused'], ['get', 'color'], pal.stopFill],
           'circle-stroke-color': ['case', ['get', 'focused'], pal.halo, ['get', 'color']],
-          'circle-stroke-width': ['case', ['get', 'focused'], 2.5, 2.2],
+          'circle-stroke-width': ['case', ['get', 'focused'], 2.5, 2.3],
         },
       });
     }
@@ -187,7 +344,7 @@ export class TransitMap {
         id: 'user-acc-fill',
         type: 'fill',
         source: 'user-acc',
-        paint: { 'fill-color': '#2563eb', 'fill-opacity': 0.14 },
+        paint: { 'fill-color': pal.tram, 'fill-opacity': 0.14 },
       });
     }
     if (!this.map.getLayer('user-loc-dot')) {
@@ -196,15 +353,41 @@ export class TransitMap {
         type: 'circle',
         source: 'user-loc',
         paint: {
-          'circle-radius': 7,
-          'circle-color': '#2563eb',
+          'circle-radius': 7.5,
+          'circle-color': pal.tram,
           'circle-stroke-color': '#ffffff',
           'circle-stroke-width': 3,
         },
       });
     }
 
-    // Vehicles (dimmed background layer then active/selected layer)
+    // 1. Directional heading arrow rotated by vehicle bearing (only when moving/bearing > 0)
+    if (!this.map.getLayer('vehicles-heading')) {
+      this.map.addLayer({
+        id: 'vehicles-heading',
+        type: 'symbol',
+        source: 'vehicles',
+        filter: ['>', ['get', 'bearing'], 0],
+        layout: {
+          'icon-image': ['get', 'headingIcon'],
+          'icon-rotate': ['get', 'bearing'],
+          'icon-rotation-alignment': 'map',
+          'icon-allow-overlap': true,
+          'icon-ignore-placement': true,
+          'icon-size': [
+            'interpolate', ['linear'], ['zoom'],
+            11, ['case', ['get', 'selected'], 0.88, 0.72],
+            13, ['case', ['get', 'selected'], 1.12, 0.94],
+            15, ['case', ['get', 'selected'], 1.28, 1.08],
+          ],
+        },
+        paint: {
+          'icon-opacity': ['case', ['get', 'dimmed'], 0.18, 0.95],
+        },
+      });
+    }
+
+    // 2. Upright pill badge with clear tram/bus icon
     if (!this.map.getLayer('vehicles-icon')) {
       this.map.addLayer({
         id: 'vehicles-icon',
@@ -212,18 +395,23 @@ export class TransitMap {
         source: 'vehicles',
         layout: {
           'icon-image': ['get', 'icon'],
-          'icon-rotate': ['get', 'bearing'],
-          'icon-rotation-alignment': 'map',
+          'icon-rotation-alignment': 'viewport',
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
-          'icon-size': ['case', ['get', 'selected'], 1.2, 0.96],
+          'icon-size': [
+            'interpolate', ['linear'], ['zoom'],
+            11, ['case', ['get', 'selected'], 0.90, 0.74],
+            13, ['case', ['get', 'selected'], 1.14, 0.96],
+            15, ['case', ['get', 'selected'], 1.32, 1.12],
+          ],
         },
         paint: {
-          'icon-opacity': ['case', ['get', 'dimmed'], 0.22, 1],
+          'icon-opacity': ['case', ['get', 'dimmed'], 0.24, 1],
         },
       });
     }
 
+    // 3. Upright line number on the right half of the pill badge
     if (!this.map.getLayer('vehicles-label')) {
       this.map.addLayer({
         id: 'vehicles-label',
@@ -232,14 +420,24 @@ export class TransitMap {
         layout: {
           'text-field': ['get', 'shortName'],
           'text-font': ['Noto Sans Bold'],
-          'text-size': ['case', ['get', 'selected'], 10.5, ['>', ['length', ['get', 'shortName']], 2], 8.2, 9.5],
+          'text-size': [
+            'interpolate', ['linear'], ['zoom'],
+            11, ['case', ['>', ['length', ['get', 'shortName']], 2], 8.2, 9.4],
+            13, ['case', ['>', ['length', ['get', 'shortName']], 2], 10.6, 12.2],
+            15, ['case', ['>', ['length', ['get', 'shortName']], 2], 12.4, 14.2],
+          ],
+          'text-offset': [
+            'case',
+            ['>', ['length', ['get', 'shortName']], 2],
+            ['literal', [0.92, 0.05]],
+            ['literal', [0.76, 0.05]],
+          ],
           'text-allow-overlap': true,
           'text-ignore-placement': true,
-          'text-offset': [0, 0.06],
         },
         paint: {
-          'text-color': '#ffffff',
-          'text-opacity': ['case', ['get', 'dimmed'], 0.2, 1],
+          'text-color': ['case', ['get', 'isNight'], pal.nightBorder, '#ffffff'],
+          'text-opacity': ['case', ['get', 'dimmed'], 0.24, 1],
         },
       });
     }
@@ -419,7 +617,7 @@ export class TransitMap {
     if (!this.ready) return;
     const pal = PALETTE[this.theme] || PALETTE.light;
     const lineColor = this.selectedLine
-      ? (this.selectedLine.isNight ? pal.night : this.selectedLine.mode === 'tram' ? pal.tram : pal.bus)
+      ? (this.selectedLine.isNight ? pal.nightBorder : this.selectedLine.mode === 'tram' ? pal.tram : pal.bus)
       : pal.tram;
 
     const shapeSrc = this.map.getSource('route-shapes');
@@ -500,13 +698,21 @@ export class TransitMap {
         d.lon = lon;
       }
 
-      const icon = v.isNight ? 'veh-night' : v.mode === 'tram' ? 'veh-tram' : 'veh-bus';
+      const icon = v.isNight
+        ? (v.mode === 'tram' ? 'badge-night-tram' : 'badge-night-bus')
+        : (v.mode === 'tram' ? 'badge-tram' : 'badge-bus');
+      const headingIcon = v.isNight
+        ? 'heading-night'
+        : (v.mode === 'tram' ? 'heading-tram' : 'heading-bus');
+
       features.push({
         type: 'Feature',
         properties: {
           id,
           shortName: v.shortName,
           icon,
+          headingIcon,
+          isNight: Boolean(v.isNight),
           bearing: Number(v.bearing) || 0,
           selected: isSelected,
           dimmed: Boolean(sel && !isSelected),
@@ -548,7 +754,7 @@ export class TransitMap {
       <button class="popup-action" type="button" data-view-line>${escapeHtml(t(this.lang, 'viewLine'))}</button>
     `;
 
-    const popup = new maplibregl.Popup({ offset: 16, maxWidth: '280px' })
+    const popup = new maplibregl.Popup({ offset: 22, maxWidth: '280px' })
       .setLngLat([v.lon, v.lat])
       .setHTML(html)
       .addTo(this.map);

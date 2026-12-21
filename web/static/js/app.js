@@ -1,7 +1,7 @@
 import { fetchLineDetail, fetchLines, fetchStopSchedule, VehicleStream } from './api.js';
 import { applyStaticI18n, detectLang, setLang, t } from './i18n.js';
 import { TransitMap } from './map.js';
-import { renderLineDetail, renderLinesList, showToast } from './ui.js';
+import { renderLineDetail, renderLinesList, showToast, updateScheduleSlot } from './ui.js';
 
 const state = {
   lang: detectLang(),
@@ -32,7 +32,7 @@ function applyTheme(theme) {
   document.getElementById('icon-moon').classList.toggle('hidden', theme === 'dark');
   document.getElementById('icon-sun').classList.toggle('hidden', theme !== 'dark');
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = theme === 'dark' ? '#0f172a' : '#0b5ed7';
+  if (meta) meta.content = theme === 'dark' ? '#0f172a' : '#0064a7';
 }
 
 applyTheme(state.theme);
@@ -68,7 +68,13 @@ function refreshLinesUI() {
     line.activeVehicles = counts.get(`${line.feed}:${line.routeId}`) || 0;
   }
   if (state.detail) {
-    state.detail.line.activeVehicles = counts.get(`${state.detail.line.feed}:${state.detail.line.routeId}`) || 0;
+    const count = counts.get(`${state.detail.line.feed}:${state.detail.line.routeId}`) || 0;
+    state.detail.line.activeVehicles = count;
+    const countEl = detailContentEl.querySelector('[data-detail-active-count]');
+    if (countEl) {
+      countEl.textContent = t(state.lang, 'activeVehicles', count);
+      countEl.classList.toggle('live', count > 0);
+    }
   }
   renderLinesList(linesListEl, state.lines, {
     lang: state.lang,
@@ -81,30 +87,33 @@ function refreshLinesUI() {
 
 function refreshDetailUI() {
   if (!state.detail) return;
-  renderLineDetail(detailContentEl, state, {
-    onDirection: (idx) => {
-      state.directionIdx = idx;
-      state.expandedStopId = null;
-      state.schedule = null;
-      const dir = state.detail.directions[idx];
-      if (dir) {
-        const shapes = (state.detail.shapes || []).filter((s) => s.directionId === dir.id);
-        transitMap.setSelectedLine(
-          state.detail.line,
-          shapes.length ? shapes : state.detail.shapes,
-          dir.stops,
-          false
-        );
-      }
-      refreshDetailUI();
-    },
-    onToggleStop: (stopId) => toggleStop(stopId),
-    onDayType: (day) => {
-      state.dayType = day;
-      loadStopSchedule();
-    },
-  });
+  renderLineDetail(detailContentEl, state, detailCallbacks);
 }
+
+const detailCallbacks = {
+  onDirection: (idx) => {
+    state.directionIdx = idx;
+    state.expandedStopId = null;
+    state.schedule = null;
+    const dir = state.detail.directions[idx];
+    if (dir) {
+      const shapes = (state.detail.shapes || []).filter((s) => s.directionId === dir.id);
+      transitMap.setSelectedLine(
+        state.detail.line,
+        shapes.length ? shapes : state.detail.shapes,
+        dir.stops,
+        false
+      );
+    }
+    refreshDetailUI();
+  },
+  onToggleStop: (stopId) => toggleStop(stopId),
+  onDayType: (day) => {
+    if (state.dayType === day) return;
+    state.dayType = day;
+    loadStopSchedule(true);
+  },
+};
 
 async function loadLines() {
   try {
@@ -192,23 +201,28 @@ function toggleStop(stopId) {
     return;
   }
   state.expandedStopId = stopId;
+  state.schedule = null;
   state.dayType = 'today';
   const dir = state.detail.directions[state.directionIdx];
   const stop = (dir?.stops || []).find((s) => s.stopId === stopId);
   if (stop) {
     transitMap.focusStop(stop);
   }
-  loadStopSchedule();
+  loadStopSchedule(false);
 }
 
-async function loadStopSchedule() {
+async function loadStopSchedule(isDaySwitch = false) {
   if (!state.detail || !state.expandedStopId) return;
   const dir = state.detail.directions[state.directionIdx];
   const reqStop = state.expandedStopId;
   const reqDay = state.dayType;
 
   state.scheduleLoading = true;
-  refreshDetailUI();
+  if (isDaySwitch) {
+    updateScheduleSlot(detailContentEl, state, detailCallbacks);
+  } else {
+    refreshDetailUI();
+  }
   try {
     const sched = await fetchStopSchedule(
       state.detail.line.feed,
@@ -220,10 +234,12 @@ async function loadStopSchedule() {
     if (state.expandedStopId !== reqStop || state.dayType !== reqDay) return;
     state.schedule = sched;
   } catch {
-    state.schedule = null;
+    if (!isDaySwitch) state.schedule = null;
   } finally {
-    state.scheduleLoading = false;
-    refreshDetailUI();
+    if (state.expandedStopId === reqStop && state.dayType === reqDay) {
+      state.scheduleLoading = false;
+      updateScheduleSlot(detailContentEl, state, detailCallbacks);
+    }
   }
 }
 

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Krakow Transport</title>
   <meta name="description" content="Lightweight real-time map of Kraków trams and buses powered by official ZTP open data.">
-  <meta name="theme-color" content="#0b5ed7">
+  <meta name="theme-color" content="#0064a7">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="/icons/icon.svg">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
@@ -28,7 +28,7 @@
       <div class="brand">
         <img src="/icons/icon.svg" alt="" width="28" height="28" class="brand-icon">
         <div class="brand-text">
-          <h1 data-i18n="appTitle">Krakow Live</h1>
+          <h1 data-i18n="appTitle">Krakow Transport</h1>
           <div class="status-line">
             <span id="status-dot" class="status-dot connecting" aria-hidden="true"></span>
             <span id="status-text" data-i18n="connecting">Connecting…</span>
@@ -59,8 +59,14 @@
 
         <div class="filter-pills" role="tablist" aria-label="Transport modes">
           <button class="filter-pill active" data-filter="all" type="button" data-i18n="filterAll">All</button>
-          <button class="filter-pill" data-filter="tram" type="button" data-i18n="filterTrams">Trams</button>
-          <button class="filter-pill" data-filter="bus" type="button" data-i18n="filterBuses">Buses</button>
+          <button class="filter-pill" data-filter="tram" type="button">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 6 4-3 4 3"/><rect x="5" y="6" width="14" height="12" rx="3"/><path d="M5 12h14"/><path d="m8 18-1.5 3m9.5-3 1.5 3"/></svg>
+            <span data-i18n="filterTrams">Trams</span>
+          </button>
+          <button class="filter-pill" data-filter="bus" type="button">
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="14" rx="3"/><path d="M4 11h16"/><circle cx="8" cy="15" r="0.8" fill="currentColor"/><circle cx="16" cy="15" r="0.8" fill="currentColor"/><path d="M7 18v2m10-2v2"/></svg>
+            <span data-i18n="filterBuses">Buses</span>
+          </button>
           <button class="filter-pill" data-filter="night" type="button" data-i18n="filterNight">Night</button>
         </div>
       </div>

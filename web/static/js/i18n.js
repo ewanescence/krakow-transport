@@ -1,6 +1,6 @@
 const DICT = {
   en: {
-    appTitle: 'Krakow Live',
+    appTitle: 'Krakow Transport',
     connecting: 'Connecting…',
     live: 'Live',
     reconnecting: 'Reconnecting…',
@@ -49,7 +49,7 @@ const DICT = {
     loadError: 'Failed to load data.',
   },
   pl: {
-    appTitle: 'Kraków Live',
+    appTitle: 'Kraków Transport',
     connecting: 'Łączenie…',
     live: 'Na żywo',
     reconnecting: 'Ponowne łączenie…',
@@ -118,6 +118,7 @@ export function t(lang, key, arg) {
 
 export function applyStaticI18n(lang) {
   document.documentElement.lang = lang;
+  document.title = t(lang, 'appTitle');
   document.querySelectorAll('[data-i18n]').forEach((el) => {
     el.textContent = t(lang, el.dataset.i18n);
   });

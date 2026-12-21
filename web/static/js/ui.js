@@ -1,5 +1,8 @@
 import { escapeHtml, t } from './i18n.js';
 
+const TRAM_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 6 4-3 4 3"/><rect x="5" y="6" width="14" height="12" rx="3"/><path d="M5 12h14"/><path d="m8 18-1.5 3m9.5-3 1.5 3"/></svg>';
+const BUS_SVG = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="14" rx="3"/><path d="M4 11h16"/><circle cx="8" cy="15" r="0.8" fill="currentColor"/><circle cx="16" cy="15" r="0.8" fill="currentColor"/><path d="M7 18v2m10-2v2"/></svg>';
+
 export function badgeClass(line) {
   if (line.isNight) return 'night';
   return line.mode === 'tram' ? 'tram' : 'bus';
@@ -53,12 +56,14 @@ export function renderLinesList(container, lines, { lang, filter, query, selecte
 }
 
 export function renderLineDetail(container, state, callbacks) {
+  const prevScrollTop = container.scrollTop;
   const { detail, directionIdx, expandedStopId, schedule, scheduleLoading, dayType, lang } = state;
   const line = detail.line;
   const dirs = detail.directions || [];
   const activeDir = dirs[directionIdx] || dirs[0] || { id: 0, headsign: '', stops: [] };
   const alerts = detail.alerts || [];
   const cls = badgeClass(line);
+  const modeIcon = line.mode === 'tram' ? TRAM_SVG : BUS_SVG;
 
   const alertsHTML = alerts.length > 0 ? `
     <div class="alerts-box">
@@ -93,7 +98,7 @@ export function renderLineDetail(container, state, callbacks) {
           <span class="stop-name">${escapeHtml(stop.name)}</span>
           <span class="stop-chevron">${isOpen ? '▾' : '›'}</span>
         </button>
-        ${isOpen ? renderSchedulePanel({ schedule, scheduleLoading, dayType, lang }) : ''}
+        ${isOpen ? `<div class="schedule-slot" data-schedule-slot="${escapeHtml(stop.stopId)}">${renderSchedulePanel({ schedule, scheduleLoading, dayType, lang })}</div>` : ''}
       </div>
     `;
   }).join('');
@@ -102,10 +107,10 @@ export function renderLineDetail(container, state, callbacks) {
     <div class="detail-head">
       <span class="line-badge ${cls}">${escapeHtml(line.shortName)}</span>
       <div class="detail-tags">
-        <span class="tag">${escapeHtml(t(lang, line.mode))}</span>
+        <span class="tag">${modeIcon}<span>${escapeHtml(t(lang, line.mode))}</span></span>
         ${line.isNight ? `<span class="tag">${escapeHtml(t(lang, 'night'))}</span>` : ''}
         <span class="tag">${escapeHtml(line.operator)}</span>
-        <span class="tag ${line.activeVehicles > 0 ? 'live' : ''}">${escapeHtml(t(lang, 'activeVehicles', line.activeVehicles))}</span>
+        <span class="tag ${line.activeVehicles > 0 ? 'live' : ''}" data-detail-active-count>${escapeHtml(t(lang, 'activeVehicles', line.activeVehicles))}</span>
       </div>
     </div>
     ${alertsHTML}
@@ -120,20 +125,78 @@ export function renderLineDetail(container, state, callbacks) {
   container.querySelectorAll('[data-stop-id]').forEach((btn) => {
     btn.addEventListener('click', () => callbacks.onToggleStop(btn.dataset.stopId));
   });
-  container.querySelectorAll('[data-day-type]').forEach((btn) => {
+  bindDayTabListeners(container, callbacks);
+  container.scrollTop = prevScrollTop;
+}
+
+// Updates only the expanded stop's schedule drawer in place so scrolling never jumps.
+export function updateScheduleSlot(detailContainer, state, callbacks) {
+  const slot = detailContainer.querySelector(`[data-schedule-slot="${cssEscape(state.expandedStopId || '')}"]`);
+  if (!slot) {
+    renderLineDetail(detailContainer, state, callbacks);
+    return;
+  }
+  const prevScrollTop = detailContainer.scrollTop;
+  slot.innerHTML = renderSchedulePanel({
+    schedule: state.schedule,
+    scheduleLoading: state.scheduleLoading,
+    dayType: state.dayType,
+    lang: state.lang,
+  });
+  bindDayTabListeners(slot, callbacks);
+  detailContainer.scrollTop = prevScrollTop;
+}
+
+function bindDayTabListeners(root, callbacks) {
+  root.querySelectorAll('[data-day-type]').forEach((btn) => {
     btn.addEventListener('click', () => callbacks.onDayType(btn.dataset.dayType));
   });
 }
 
+function cssEscape(value) {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+    return CSS.escape(value);
+  }
+  return String(value).replace(/["\\]/g, '\\$&');
+}
+
 function renderSchedulePanel({ schedule, scheduleLoading, dayType, lang }) {
-  if (scheduleLoading) {
-    return `<div class="schedule-panel"><div class="empty-state" style="padding:12px">${escapeHtml(t(lang, 'loadingSchedule'))}</div></div>`;
+  const days = [
+    ['today', t(lang, 'dayToday')],
+    ['weekday', t(lang, 'dayWeekday')],
+    ['saturday', t(lang, 'daySaturday')],
+    ['sunday', t(lang, 'daySunday')],
+  ];
+
+  const dayTabsHTML = `
+    <div class="day-tabs">
+      ${days.map(([id, label]) => `
+        <button class="day-tab ${dayType === id ? 'active' : ''}" type="button" data-day-type="${id}">${escapeHtml(label)}</button>
+      `).join('')}
+    </div>
+  `;
+
+  // First open for this stop: no previous schedule to keep visible yet.
+  if (scheduleLoading && !schedule) {
+    return `
+      <div class="schedule-panel">
+        ${dayTabsHTML}
+        <div class="empty-state" style="padding:20px 12px">${escapeHtml(t(lang, 'loadingSchedule'))}</div>
+      </div>
+    `;
   }
   if (!schedule) {
-    return `<div class="schedule-panel"><div class="empty-state" style="padding:12px">${escapeHtml(t(lang, 'loadError'))}</div></div>`;
+    return `
+      <div class="schedule-panel">
+        ${dayTabsHTML}
+        <div class="empty-state" style="padding:20px 12px">${escapeHtml(t(lang, 'loadError'))}</div>
+      </div>
+    `;
   }
 
-  const upcomingHTML = dayType === 'today' ? `
+  // Switching day types keeps previous schedule rendered (dimmed) to prevent height collapse & scroll jump.
+  const bodyDayType = scheduleLoading ? (schedule.dayType || dayType) : dayType;
+  const upcomingHTML = bodyDayType === 'today' ? `
     <div class="section-label">${escapeHtml(t(lang, 'nextDepartures'))}</div>
     <div class="upcoming-list">
       ${(schedule.upcoming || []).length === 0
@@ -156,13 +219,6 @@ function renderSchedulePanel({ schedule, scheduleLoading, dayType, lang }) {
     </div>
   ` : '';
 
-  const days = [
-    ['today', t(lang, 'dayToday')],
-    ['weekday', t(lang, 'dayWeekday')],
-    ['saturday', t(lang, 'daySaturday')],
-    ['sunday', t(lang, 'daySunday')],
-  ];
-
   const ttRows = (schedule.timetable || []).map((row) => `
     <div class="tt-row">
       <span class="tt-hour">${String(row.hour).padStart(2, '0')}</span>
@@ -172,15 +228,13 @@ function renderSchedulePanel({ schedule, scheduleLoading, dayType, lang }) {
 
   return `
     <div class="schedule-panel">
-      ${upcomingHTML}
       <div class="section-label">${escapeHtml(t(lang, 'fullSchedule'))}</div>
-      <div class="day-tabs">
-        ${days.map(([id, label]) => `
-          <button class="day-tab ${dayType === id ? 'active' : ''}" type="button" data-day-type="${id}">${escapeHtml(label)}</button>
-        `).join('')}
-      </div>
-      <div class="timetable-grid">
-        ${ttRows || `<div style="font-size:12px;color:var(--text-muted)">${escapeHtml(t(lang, 'noTimetable'))}</div>`}
+      ${dayTabsHTML}
+      <div class="schedule-body ${scheduleLoading ? 'is-loading' : ''}">
+        ${upcomingHTML}
+        <div class="timetable-grid">
+          ${ttRows || `<div style="font-size:12px;color:var(--text-muted)">${escapeHtml(t(lang, 'noTimetable'))}</div>`}
+        </div>
       </div>
     </div>
   `;

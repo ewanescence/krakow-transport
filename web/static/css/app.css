@@ -10,18 +10,21 @@
   --shadow: 0 10px 30px rgba(15, 23, 42, 0.12), 0 1px 4px rgba(15, 23, 42, 0.06);
   --shadow-sm: 0 2px 10px rgba(15, 23, 42, 0.1);
 
-  --tram: #0b5ed7;
-  --tram-soft: rgba(11, 94, 215, 0.12);
-  --bus: #0d9488;
-  --bus-soft: rgba(13, 148, 136, 0.12);
-  --night: #4f46e5;
-  --night-soft: rgba(79, 70, 229, 0.12);
+  /* City of Kraków & KMK Official Identity Colors */
+  --tram: #0064a7;
+  --tram-soft: rgba(0, 100, 167, 0.12);
+  --bus: #c8102e;
+  --bus-soft: rgba(200, 16, 46, 0.12);
+  --night: #182436;
+  --night-fg: #ffcc00;
+  --night-soft: rgba(24, 36, 54, 0.12);
+  --krakow-gold: #ffcc00;
 
-  --ok: #16a34a;
-  --warn: #d97706;
-  --warn-soft: rgba(217, 119, 6, 0.14);
-  --danger: #dc2626;
-  --danger-soft: rgba(220, 38, 38, 0.12);
+  --ok: #15803d;
+  --warn: #b45309;
+  --warn-soft: rgba(255, 204, 0, 0.22);
+  --danger: #c8102e;
+  --danger-soft: rgba(200, 16, 46, 0.12);
 
   --sidebar-w: 368px;
   --radius: 14px;
@@ -41,14 +44,19 @@
   --shadow: 0 12px 34px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.3);
   --shadow-sm: 0 3px 12px rgba(0, 0, 0, 0.38);
 
-  --tram: #3b82f6;
-  --tram-soft: rgba(59, 130, 246, 0.2);
-  --bus: #14b8a6;
-  --bus-soft: rgba(20, 184, 166, 0.2);
-  --night: #818cf8;
-  --night-soft: rgba(129, 140, 248, 0.22);
-  --warn-soft: rgba(245, 158, 11, 0.2);
-  --danger-soft: rgba(239, 68, 68, 0.2);
+  /* Kraków colors tuned for dark-mode legibility */
+  --tram: #1d82d2;
+  --tram-soft: rgba(29, 130, 210, 0.22);
+  --bus: #e03144;
+  --bus-soft: rgba(224, 49, 68, 0.22);
+  --night: #0b1320;
+  --night-fg: #ffcc00;
+  --night-soft: rgba(255, 204, 0, 0.14);
+  --krakow-gold: #ffcc00;
+  --warn: #f5c400;
+  --warn-soft: rgba(255, 204, 0, 0.16);
+  --danger: #f87171;
+  --danger-soft: rgba(224, 49, 68, 0.24);
 }
 
 *, *::before, *::after {
@@ -112,6 +120,14 @@ html, body {
   box-shadow: var(--shadow);
   overflow: hidden;
   transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.sidebar::before {
+  content: "";
+  display: block;
+  height: 3.5px;
+  flex-shrink: 0;
+  background: linear-gradient(90deg, #0064a7 0%, #0064a7 78%, #ffcc00 78%, #ffcc00 100%);
 }
 
 body.sidebar-collapsed .sidebar {
@@ -317,13 +333,19 @@ body.sidebar-collapsed .sidebar-toggle svg {
 
 .filter-pill {
   height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 6px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: transparent;
   color: var(--text-secondary);
   font-family: inherit;
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   transition: all 0.15s;
 }
@@ -334,9 +356,9 @@ body.sidebar-collapsed .sidebar-toggle svg {
 }
 
 .filter-pill.active {
-  background: var(--text);
-  border-color: var(--text);
-  color: var(--bg);
+  background: var(--tram);
+  border-color: var(--tram);
+  color: #ffffff;
 }
 
 /* Lines list */
@@ -389,7 +411,11 @@ body.sidebar-collapsed .sidebar-toggle svg {
 
 .line-badge.tram { background: var(--tram); }
 .line-badge.bus { background: var(--bus); }
-.line-badge.night { background: var(--night); }
+.line-badge.night {
+  background: var(--night);
+  color: var(--night-fg);
+  border: 1.5px solid var(--night-fg);
+}
 
 .line-meta {
   flex: 1;
@@ -511,6 +537,9 @@ body.sidebar-collapsed .sidebar-toggle svg {
 }
 
 .tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 3px 8px;
   border-radius: 6px;
   background: var(--bg-muted);
@@ -675,12 +704,26 @@ body.sidebar-collapsed .sidebar-toggle svg {
 }
 
 /* Schedule drawer inside stop entry */
+.schedule-slot {
+  display: contents;
+}
+
 .schedule-panel {
   margin: 2px 4px 10px 26px;
   padding: 10px;
+  min-height: 120px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--bg);
+}
+
+.schedule-body {
+  transition: opacity 0.14s ease;
+}
+
+.schedule-body.is-loading {
+  opacity: 0.45;
+  pointer-events: none;
 }
 
 .section-label {
@@ -753,9 +796,9 @@ body.sidebar-collapsed .sidebar-toggle svg {
 }
 
 .day-tab.active {
-  background: var(--text);
-  border-color: var(--text);
-  color: var(--bg);
+  background: var(--tram);
+  border-color: var(--tram);
+  color: #ffffff;
 }
 
 .timetable-grid {

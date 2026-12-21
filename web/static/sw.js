@@ -1,4 +1,4 @@
-const CACHE_NAME = 'krakow-live-v3';
+const CACHE_NAME = 'krakow-transport-v4';
 const APP_SHELL = [
   '/',
   '/index.html',
