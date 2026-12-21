@@ -4,9 +4,9 @@ A lightweight, minimal, open-source Progressive Web App (PWA) for following Krak
 
 ## Features
 
-- **Real-time map** of Kraków trams (MPK) and buses (MPK & Mobilis) powered by official ZTP Kraków GTFS Static & GTFS-RT feeds (`CC BY 4.0`).
-- **Live updates over Server-Sent Events (SSE)** — one shared backend poll every 15s feeds all connected browsers with positions, delays, and service alerts.
-- **Line browser & schedules** — collapsible left sidebar (bottom sheet on mobile) with `All / Trams / Buses / Night` filter pills, search, route highlight + stop list, direction switcher, live upcoming departures, and full `Today / Weekday / Saturday / Sunday` hour-by-minute timetables.
+- **Browse-first minimalist UI** — opens straight to a clean line browser with smart search (exact line number first) and `All / Trams / Buses / Night` filters; no map loads by default.
+- **Card-based line details** — separate clear cards for **Route & Stop controls** (direction toggle, stop selector, and **Live map** button), **Service alerts**, **Incoming trams/buses** (countdown, time, and live delay, auto-refreshing every 30s), and **Regular schedule** (`Weekday / Saturday / Sunday`).
+- **On-demand focused live map** — lazily loads vendored MapLibre GL JS only when opened, showing just the selected line and direction with Kraków-branded upright tram/bus icons and heading chevrons.
 - **Privacy-first location** — never requests browser location on load; offers an explicit **Locate me** button.
 - **Zero-Google & self-contained** — vendored MapLibre GL JS, OpenFreeMap vector tiles (`positron` light / `dark` dark), system fonts, zero-dependency pure-Go protobuf decoder, and a `FROM scratch` Docker image.
 - **Installable PWA** — works as a standalone app with cached app shell and offline banner.

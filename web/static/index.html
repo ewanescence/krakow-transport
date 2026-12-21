@@ -4,29 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Krakow Transport</title>
-  <meta name="description" content="Lightweight real-time map of Kraków trams and buses powered by official ZTP open data.">
+  <meta name="description" content="Minimal, fast schedules and on-demand live tracking for Kraków trams and buses powered by official ZTP open data.">
   <meta name="theme-color" content="#0064a7">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" type="image/svg+xml" href="/icons/icon.svg">
   <link rel="apple-touch-icon" href="/icons/icon-192.png">
-  <link rel="stylesheet" href="/vendor/maplibre/maplibre-gl.css">
   <link rel="stylesheet" href="/css/app.css">
 </head>
 <body>
-  <div id="map" aria-label="Kraków public transport map"></div>
-
   <div id="offline-banner" class="offline-banner hidden" role="status" aria-live="polite">
     <span data-i18n="offline">You are offline. Showing cached app shell.</span>
   </div>
 
-  <aside id="sidebar" class="sidebar" aria-label="Transit lines">
-    <div id="sheet-handle" class="sheet-handle" role="button" tabindex="0" aria-label="Toggle panel">
-      <span class="sheet-grip"></span>
-    </div>
-
-    <header class="sidebar-header">
-      <div class="brand">
-        <img src="/icons/icon.svg" alt="" width="28" height="28" class="brand-icon">
+  <header id="topbar" class="topbar">
+    <div class="topbar-accent" aria-hidden="true"></div>
+    <div class="topbar-inner">
+      <a href="#/" id="brand-link" class="brand" aria-label="Krakow Transport home">
+        <img src="/icons/icon.svg" alt="" width="30" height="30" class="brand-icon">
         <div class="brand-text">
           <h1 data-i18n="appTitle">Krakow Transport</h1>
           <div class="status-line">
@@ -35,7 +29,7 @@
             <span id="vehicle-total" class="vehicle-total"></span>
           </div>
         </div>
-      </div>
+      </a>
 
       <div class="header-actions">
         <button id="btn-install" class="icon-btn hidden" type="button" data-i18n-title="install" aria-label="Install app" title="Install app">
@@ -47,72 +41,93 @@
           <svg id="icon-sun" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
         </button>
       </div>
-    </header>
+    </div>
+  </header>
 
-    <div id="lines-view" class="panel-body">
-      <div class="controls-section">
+  <main class="main-shell">
+    <!-- View 1: Browse Lines (default — no map loaded) -->
+    <section id="view-home" class="page-view">
+      <div class="home-controls card">
         <div class="search-wrap">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          <input id="search-input" type="search" autocomplete="off" data-i18n-placeholder="searchPlaceholder" placeholder="Search line or destination…">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="search-input" type="search" autocomplete="off" data-i18n-placeholder="searchPlaceholder" placeholder="Search line number or destination…">
           <button id="search-clear" class="search-clear hidden" type="button" aria-label="Clear search">&times;</button>
         </div>
 
         <div class="filter-pills" role="tablist" aria-label="Transport modes">
           <button class="filter-pill active" data-filter="all" type="button" data-i18n="filterAll">All</button>
           <button class="filter-pill" data-filter="tram" type="button">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 6 4-3 4 3"/><rect x="5" y="6" width="14" height="12" rx="3"/><path d="M5 12h14"/><path d="m8 18-1.5 3m9.5-3 1.5 3"/></svg>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 6 4-3 4 3"/><rect x="5" y="6" width="14" height="12" rx="3"/><path d="M5 12h14"/><path d="m8 18-1.5 3m9.5-3 1.5 3"/></svg>
             <span data-i18n="filterTrams">Trams</span>
           </button>
           <button class="filter-pill" data-filter="bus" type="button">
-            <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="14" rx="3"/><path d="M4 11h16"/><circle cx="8" cy="15" r="0.8" fill="currentColor"/><circle cx="16" cy="15" r="0.8" fill="currentColor"/><path d="M7 18v2m10-2v2"/></svg>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="14" rx="3"/><path d="M4 11h16"/><circle cx="8" cy="15" r="0.8" fill="currentColor"/><circle cx="16" cy="15" r="0.8" fill="currentColor"/><path d="M7 18v2m10-2v2"/></svg>
             <span data-i18n="filterBuses">Buses</span>
           </button>
           <button class="filter-pill" data-filter="night" type="button" data-i18n="filterNight">Night</button>
         </div>
       </div>
 
-      <div id="lines-list" class="lines-list" role="list">
-        <div class="empty-state" data-i18n="loadingLines">Loading lines…</div>
+      <div id="lines-container" class="lines-container">
+        <div class="empty-card card" data-i18n="loadingLines">Loading lines…</div>
       </div>
-    </div>
+    </section>
 
-    <div id="detail-view" class="panel-body hidden">
-      <div class="detail-topbar">
-        <button id="btn-back" class="back-btn" type="button">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+    <!-- View 2: Line Detail (4 clear card widgets) -->
+    <section id="view-detail" class="page-view hidden">
+      <div class="detail-nav">
+        <button id="btn-back-home" class="back-btn" type="button">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
           <span data-i18n="allLines">All lines</span>
         </button>
-        <button id="btn-fit-line" class="text-btn" type="button" data-i18n="centerLine">Fit route</button>
       </div>
-      <div id="detail-content" class="detail-content"></div>
+      <div id="detail-shell"></div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <span><span data-i18n="dataCredit">Data:</span> <a href="https://gtfs.ztp.krakow.pl/" target="_blank" rel="noopener noreferrer">ZTP Kraków (CC BY 4.0)</a></span>
+    <span aria-hidden="true">·</span>
+    <span>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a></span>
+  </footer>
+
+  <!-- View 3: On-demand Focused Single-Line Live Map -->
+  <section id="view-map" class="map-overlay hidden" aria-label="Live line map">
+    <div id="map" class="map-canvas"></div>
+
+    <div class="map-topbar">
+      <div class="map-topbar-row">
+        <button id="btn-back-detail" class="map-pill-btn" type="button">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
+          <span data-i18n="backToLine">Back to line</span>
+        </button>
+        <div id="map-line-meta" class="map-line-meta"></div>
+      </div>
+      <div id="map-dir-switch" class="map-dir-switch hidden"></div>
     </div>
 
-    <footer class="sidebar-footer">
-      <span data-i18n="dataCredit">Data:</span>
-      <a href="https://gtfs.ztp.krakow.pl/" target="_blank" rel="noopener noreferrer">ZTP Kraków (CC BY 4.0)</a>
-    </footer>
-  </aside>
+    <div id="map-empty-hint" class="map-empty-hint hidden" role="status"></div>
 
-  <button id="sidebar-toggle" class="sidebar-toggle" type="button" aria-label="Collapse sidebar" title="Toggle sidebar">
-    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
-  </button>
-
-  <div class="map-controls">
-    <button id="btn-locate" class="map-btn" type="button" data-i18n-title="locateMe" aria-label="Center on my location" title="Center on my location">
-      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
-    </button>
-    <button id="btn-reset-view" class="map-btn" type="button" data-i18n-title="resetView" aria-label="Reset map view" title="Reset map view">
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
-    </button>
-    <div class="zoom-group">
-      <button id="btn-zoom-in" class="map-btn" type="button" aria-label="Zoom in" title="Zoom in">+</button>
-      <button id="btn-zoom-out" class="map-btn" type="button" aria-label="Zoom out" title="Zoom out">&minus;</button>
+    <div id="map-loading" class="map-loading hidden">
+      <span data-i18n="loadingMap">Loading live map…</span>
     </div>
-  </div>
+
+    <div class="map-controls">
+      <button id="btn-locate" class="map-btn" type="button" data-i18n-title="locateMe" aria-label="Center on my location" title="Center on my location">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
+      </button>
+      <button id="btn-fit-route" class="map-btn" type="button" data-i18n-title="centerLine" aria-label="Fit route" title="Fit route">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/></svg>
+      </button>
+      <div class="zoom-group">
+        <button id="btn-zoom-in" class="map-btn" type="button" aria-label="Zoom in" title="Zoom in">+</button>
+        <button id="btn-zoom-out" class="map-btn" type="button" aria-label="Zoom out" title="Zoom out">&minus;</button>
+      </div>
+    </div>
+  </section>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
-  <script src="/vendor/maplibre/maplibre-gl.js"></script>
   <script type="module" src="/js/app.js"></script>
 </body>
 </html>

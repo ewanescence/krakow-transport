@@ -1,11 +1,27 @@
 import { fetchLineDetail, fetchLines, fetchStopSchedule, VehicleStream } from './api.js';
-import { applyStaticI18n, detectLang, setLang, t } from './i18n.js';
-import { TransitMap } from './map.js';
-import { renderLineDetail, renderLinesList, showToast, updateScheduleSlot } from './ui.js';
+import { applyStaticI18n, escapeHtml, detectLang, setLang, t } from './i18n.js';
+import { ensureMapLibre, LineMap } from './map.js';
+import {
+  badgeClass,
+  renderHomeLines,
+  renderLineDetailShell,
+  showToast,
+  updateAlertsCard,
+  updateIncomingCard,
+  updateRegularScheduleCard,
+} from './ui.js';
+
+function defaultDayType() {
+  const d = new Date().getDay();
+  if (d === 6) return 'saturday';
+  if (d === 0) return 'sunday';
+  return 'weekday';
+}
 
 const state = {
   lang: detectLang(),
   theme: detectTheme(),
+  view: 'home', // 'home' | 'detail' | 'map'
   filter: 'all',
   query: '',
   lines: [],
@@ -13,12 +29,18 @@ const state = {
   selectedKey: null,
   detail: null,
   directionIdx: 0,
-  expandedStopId: null,
-  dayType: 'today',
-  schedule: null,
-  scheduleLoading: false,
+  selectedStopId: null,
+  incomingSchedule: null,
+  incomingLoading: false,
+  incomingUpdatedAt: '',
+  regularDayType: defaultDayType(),
+  regularSchedule: null,
+  regularLoading: false,
   deferredInstall: null,
 };
+
+let lineMap = null;
+let incomingTimer = null;
 
 function detectTheme() {
   const saved = localStorage.getItem('krakow_theme');
@@ -32,33 +54,82 @@ function applyTheme(theme) {
   document.getElementById('icon-moon').classList.toggle('hidden', theme === 'dark');
   document.getElementById('icon-sun').classList.toggle('hidden', theme !== 'dark');
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = theme === 'dark' ? '#0f172a' : '#0064a7';
+  if (meta) meta.content = theme === 'dark' ? '#0b1220' : '#0064a7';
 }
 
 applyTheme(state.theme);
 applyStaticI18n(state.lang);
 document.getElementById('btn-lang').textContent = state.lang === 'en' ? 'PL' : 'EN';
 
-const transitMap = new TransitMap({
-  container: 'map',
-  theme: state.theme,
-  lang: state.lang,
-  onSelectLine: (feed, routeId) => selectLine(feed, routeId, true),
-  onSelectStop: (stopId) => toggleStop(stopId),
-});
-
-const linesView = document.getElementById('lines-view');
-const detailView = document.getElementById('detail-view');
-const linesListEl = document.getElementById('lines-list');
-const detailContentEl = document.getElementById('detail-content');
+// DOM refs
+const viewHome = document.getElementById('view-home');
+const viewDetail = document.getElementById('view-detail');
+const viewMap = document.getElementById('view-map');
+const linesContainer = document.getElementById('lines-container');
+const detailShell = document.getElementById('detail-shell');
 const statusDot = document.getElementById('status-dot');
 const statusText = document.getElementById('status-text');
 const vehicleTotalEl = document.getElementById('vehicle-total');
 const offlineBanner = document.getElementById('offline-banner');
 const searchInput = document.getElementById('search-input');
 const searchClear = document.getElementById('search-clear');
+const mapLineMeta = document.getElementById('map-line-meta');
+const mapDirSwitch = document.getElementById('map-dir-switch');
+const mapEmptyHint = document.getElementById('map-empty-hint');
+const mapLoading = document.getElementById('map-loading');
 
-function refreshLinesUI() {
+function activeDirection() {
+  if (!state.detail) return null;
+  const dirs = state.detail.directions || [];
+  return dirs[state.directionIdx] || dirs[0] || null;
+}
+
+function directionVehiclesCount(dirId) {
+  if (!state.detail) return 0;
+  const { feed, routeId } = state.detail.line;
+  return state.vehicles.filter((v) => v.feed === feed && v.routeId === routeId && v.directionId === dirId).length;
+}
+
+function lineVehiclesCount(feed, routeId) {
+  return state.vehicles.filter((v) => v.feed === feed && v.routeId === routeId).length;
+}
+
+function formatClockNow() {
+  return new Date().toLocaleTimeString(state.lang === 'pl' ? 'pl-PL' : 'en-GB', {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function setView(view) {
+  state.view = view;
+  viewHome.classList.toggle('hidden', view !== 'home');
+  viewDetail.classList.toggle('hidden', view !== 'detail');
+  viewMap.classList.toggle('hidden', view !== 'map');
+  document.body.classList.toggle('map-open', view === 'map');
+
+  if (view === 'detail') {
+    startIncomingTimer();
+  } else {
+    stopIncomingTimer();
+  }
+}
+
+function startIncomingTimer() {
+  stopIncomingTimer();
+  incomingTimer = setInterval(() => {
+    if (state.view === 'detail' && state.detail && state.selectedStopId && document.visibilityState === 'visible') {
+      loadIncoming(true);
+    }
+  }, 30000);
+}
+
+function stopIncomingTimer() {
+  clearInterval(incomingTimer);
+  incomingTimer = null;
+}
+
+function updateLiveCountsUI() {
   const counts = new Map();
   for (const v of state.vehicles) {
     const key = `${v.feed}:${v.routeId}`;
@@ -67,189 +138,339 @@ function refreshLinesUI() {
   for (const line of state.lines) {
     line.activeVehicles = counts.get(`${line.feed}:${line.routeId}`) || 0;
   }
-  if (state.detail) {
-    const count = counts.get(`${state.detail.line.feed}:${state.detail.line.routeId}`) || 0;
-    state.detail.line.activeVehicles = count;
-    const countEl = detailContentEl.querySelector('[data-detail-active-count]');
-    if (countEl) {
-      countEl.textContent = t(state.lang, 'activeVehicles', count);
-      countEl.classList.toggle('live', count > 0);
-    }
-  }
-  renderLinesList(linesListEl, state.lines, {
-    lang: state.lang,
-    filter: state.filter,
-    query: state.query,
-    selectedKey: state.selectedKey,
-    onSelect: (feed, routeId) => selectLine(feed, routeId, true),
-  });
-}
 
-function refreshDetailUI() {
-  if (!state.detail) return;
-  renderLineDetail(detailContentEl, state, detailCallbacks);
+  if (state.view === 'home') {
+    renderHomeLines(linesContainer, state.lines, {
+      lang: state.lang,
+      filter: state.filter,
+      query: state.query,
+      onSelect: (feed, routeId) => navigateToLine(feed, routeId),
+    });
+  }
+
+  if (state.detail) {
+    const { feed, routeId } = state.detail.line;
+    const total = lineVehiclesCount(feed, routeId);
+    state.detail.line.activeVehicles = total;
+    const countEl = detailShell.querySelector('[data-detail-active-count]');
+    if (countEl) {
+      countEl.textContent = t(state.lang, 'activeVehicles', total);
+      countEl.classList.toggle('live', total > 0);
+    }
+    const dir = activeDirection();
+    const dirCount = dir ? directionVehiclesCount(dir.id) : 0;
+    const mapBtnCount = detailShell.querySelector('[data-map-dir-count]');
+    if (mapBtnCount) mapBtnCount.textContent = String(dirCount);
+  }
+
+  if (state.view === 'map') {
+    syncMapOverlayUI();
+    if (lineMap) lineMap.updateVehicles(state.vehicles);
+  }
 }
 
 const detailCallbacks = {
   onDirection: (idx) => {
+    if (state.directionIdx === idx || !state.detail) return;
     state.directionIdx = idx;
-    state.expandedStopId = null;
-    state.schedule = null;
-    const dir = state.detail.directions[idx];
-    if (dir) {
-      const shapes = (state.detail.shapes || []).filter((s) => s.directionId === dir.id);
-      transitMap.setSelectedLine(
-        state.detail.line,
-        shapes.length ? shapes : state.detail.shapes,
-        dir.stops,
-        false
-      );
-    }
-    refreshDetailUI();
+    const dir = activeDirection();
+    state.selectedStopId = dir?.stops?.[0]?.stopId || null;
+    state.incomingSchedule = null;
+    state.regularSchedule = null;
+    renderDetail();
+    loadBothSchedules();
   },
-  onToggleStop: (stopId) => toggleStop(stopId),
+  onSelectStop: (stopId) => {
+    if (state.selectedStopId === stopId || !state.detail) return;
+    state.selectedStopId = stopId;
+    state.incomingSchedule = null;
+    state.regularSchedule = null;
+    updateStepButtons();
+    loadBothSchedules();
+  },
   onDayType: (day) => {
-    if (state.dayType === day) return;
-    state.dayType = day;
-    loadStopSchedule(true);
+    if (state.regularDayType === day) return;
+    state.regularDayType = day;
+    loadRegularSchedule();
+  },
+  onOpenMap: () => {
+    if (!state.detail) return;
+    const { feed, routeId } = state.detail.line;
+    location.hash = `#/line/${encodeURIComponent(feed)}/${encodeURIComponent(routeId)}/map`;
   },
 };
+
+function updateStepButtons() {
+  const dir = activeDirection();
+  const stops = dir?.stops || [];
+  const idx = Math.max(0, stops.findIndex((s) => s.stopId === state.selectedStopId));
+  const sel = detailShell.querySelector('#stop-select');
+  if (sel && state.selectedStopId) sel.value = state.selectedStopId;
+  const prevBtn = detailShell.querySelector('#btn-prev-stop');
+  const nextBtn = detailShell.querySelector('#btn-next-stop');
+  if (prevBtn) prevBtn.disabled = idx <= 0;
+  if (nextBtn) nextBtn.disabled = idx >= stops.length - 1;
+}
+
+function renderDetail() {
+  if (!state.detail) return;
+  const dir = activeDirection();
+  renderLineDetailShell(detailShell, {
+    ...state,
+    dirVehicleCount: dir ? directionVehiclesCount(dir.id) : 0,
+  }, detailCallbacks);
+}
 
 async function loadLines() {
   try {
     const data = await fetchLines();
     state.lines = data.lines || [];
-    refreshLinesUI();
-    // Retry shortly if initial ZTP static sync is still running.
+    updateLiveCountsUI();
     if (state.lines.length === 0) {
       setTimeout(loadLines, 4000);
+    }
+  } catch {
+    linesContainer.innerHTML = `<div class="empty-card card">${escapeHtml(t(state.lang, 'loadError'))}</div>`;
+  }
+}
+
+function navigateToLine(feed, routeId) {
+  location.hash = `#/line/${encodeURIComponent(feed)}/${encodeURIComponent(routeId)}`;
+}
+
+async function openLineDetail(feed, routeId, showMapAfter = false) {
+  const key = `${feed}:${routeId}`;
+  const isSameLine = state.selectedKey === key && state.detail;
+
+  if (!isSameLine) {
+    state.selectedKey = key;
+    state.detail = null;
+    state.directionIdx = 0;
+    state.selectedStopId = null;
+    state.incomingSchedule = null;
+    state.regularSchedule = null;
+    state.incomingUpdatedAt = '';
+    state.regularDayType = defaultDayType();
+    setView(showMapAfter ? 'map' : 'detail');
+    detailShell.innerHTML = `<div class="empty-card card">${escapeHtml(t(state.lang, 'loadingLines'))}</div>`;
+    try {
+      const detail = await fetchLineDetail(feed, routeId);
+      if (state.selectedKey !== key) return;
+      state.detail = detail;
+      const firstDir = (detail.directions || [])[0];
+      state.selectedStopId = firstDir?.stops?.[0]?.stopId || null;
+      renderDetail();
+      loadBothSchedules();
+    } catch {
+      detailShell.innerHTML = `<div class="empty-card card">${escapeHtml(t(state.lang, 'loadError'))}</div>`;
       return;
     }
-    handleInitialHash();
-  } catch {
-    linesListEl.innerHTML = `<div class="empty-state">${t(state.lang, 'loadError')}</div>`;
-  }
-}
-
-let hashHandled = false;
-function handleInitialHash() {
-  if (hashHandled) return;
-  hashHandled = true;
-  const match = /^#line=([TAM]):(.+)$/.exec(window.location.hash);
-  if (match) {
-    selectLine(match[1], decodeURIComponent(match[2]), false);
-  }
-}
-
-async function selectLine(feed, routeId, updateHash = true) {
-  const key = `${feed}:${routeId}`;
-  state.selectedKey = key;
-  state.directionIdx = 0;
-  state.expandedStopId = null;
-  state.schedule = null;
-  state.dayType = 'today';
-
-  linesView.classList.add('hidden');
-  detailView.classList.remove('hidden');
-  document.body.classList.remove('sidebar-collapsed', 'sheet-collapsed');
-  detailContentEl.innerHTML = `<div class="empty-state">${t(state.lang, 'loadingLines')}</div>`;
-
-  if (updateHash) {
-    history.replaceState(null, '', `#line=${feed}:${encodeURIComponent(routeId)}`);
-  }
-
-  try {
-    const detail = await fetchLineDetail(feed, routeId);
-    if (state.selectedKey !== key) return;
-    state.detail = detail;
-    const activeDir = (detail.directions || [])[0];
-    const shapes = activeDir
-      ? (detail.shapes || []).filter((s) => s.directionId === activeDir.id)
-      : detail.shapes || [];
-    transitMap.setSelectedLine(
-      detail.line,
-      shapes.length ? shapes : detail.shapes || [],
-      activeDir ? activeDir.stops : [],
-      true
-    );
-    refreshLinesUI();
-    refreshDetailUI();
-  } catch {
-    detailContentEl.innerHTML = `<div class="empty-state">${t(state.lang, 'loadError')}</div>`;
-  }
-}
-
-function clearLineSelection() {
-  state.selectedKey = null;
-  state.detail = null;
-  state.expandedStopId = null;
-  state.schedule = null;
-  detailView.classList.add('hidden');
-  linesView.classList.remove('hidden');
-  transitMap.clearSelection();
-  history.replaceState(null, '', window.location.pathname + window.location.search);
-  refreshLinesUI();
-}
-
-function toggleStop(stopId) {
-  if (!state.detail) return;
-  if (state.expandedStopId === stopId) {
-    state.expandedStopId = null;
-    state.schedule = null;
-    transitMap.setRouteStops(state.detail.directions[state.directionIdx]?.stops || [], null);
-    refreshDetailUI();
-    return;
-  }
-  state.expandedStopId = stopId;
-  state.schedule = null;
-  state.dayType = 'today';
-  const dir = state.detail.directions[state.directionIdx];
-  const stop = (dir?.stops || []).find((s) => s.stopId === stopId);
-  if (stop) {
-    transitMap.focusStop(stop);
-  }
-  loadStopSchedule(false);
-}
-
-async function loadStopSchedule(isDaySwitch = false) {
-  if (!state.detail || !state.expandedStopId) return;
-  const dir = state.detail.directions[state.directionIdx];
-  const reqStop = state.expandedStopId;
-  const reqDay = state.dayType;
-
-  state.scheduleLoading = true;
-  if (isDaySwitch) {
-    updateScheduleSlot(detailContentEl, state, detailCallbacks);
   } else {
-    refreshDetailUI();
+    setView(showMapAfter ? 'map' : 'detail');
+    renderDetail();
+    if (state.selectedStopId && !showMapAfter) {
+      loadIncoming(true);
+    }
+  }
+
+  if (showMapAfter) {
+    await openMapOverlay();
+  }
+}
+
+function loadBothSchedules() {
+  loadIncoming(false);
+  loadRegularSchedule();
+}
+
+async function loadIncoming(silent = false) {
+  if (!state.detail || !state.selectedStopId) return;
+  const dir = activeDirection();
+  const reqKey = state.selectedKey;
+  const reqDir = dir ? dir.id : 0;
+  const reqStop = state.selectedStopId;
+
+  if (!silent || !state.incomingSchedule) {
+    state.incomingLoading = true;
+    updateIncomingCard(detailShell, state);
   }
   try {
-    const sched = await fetchStopSchedule(
-      state.detail.line.feed,
-      state.detail.line.routeId,
-      dir ? dir.id : 0,
-      reqStop,
-      reqDay
-    );
-    if (state.expandedStopId !== reqStop || state.dayType !== reqDay) return;
-    state.schedule = sched;
+    const sched = await fetchStopSchedule(state.detail.line.feed, state.detail.line.routeId, reqDir, reqStop, 'today');
+    if (state.selectedKey !== reqKey || state.selectedStopId !== reqStop || (activeDirection()?.id ?? 0) !== reqDir) return;
+    state.incomingSchedule = sched;
+    state.incomingUpdatedAt = formatClockNow();
   } catch {
-    if (!isDaySwitch) state.schedule = null;
+    if (!silent) state.incomingSchedule = null;
   } finally {
-    if (state.expandedStopId === reqStop && state.dayType === reqDay) {
-      state.scheduleLoading = false;
-      updateScheduleSlot(detailContentEl, state, detailCallbacks);
+    if (state.selectedKey === reqKey && state.selectedStopId === reqStop && (activeDirection()?.id ?? 0) === reqDir) {
+      state.incomingLoading = false;
+      updateIncomingCard(detailShell, state);
     }
   }
 }
+
+async function loadRegularSchedule() {
+  if (!state.detail || !state.selectedStopId) return;
+  const dir = activeDirection();
+  const reqKey = state.selectedKey;
+  const reqDir = dir ? dir.id : 0;
+  const reqStop = state.selectedStopId;
+  const reqDay = state.regularDayType;
+
+  state.regularLoading = true;
+  updateRegularScheduleCard(detailShell, state, detailCallbacks);
+  try {
+    const sched = await fetchStopSchedule(state.detail.line.feed, state.detail.line.routeId, reqDir, reqStop, reqDay);
+    if (state.selectedKey !== reqKey || state.selectedStopId !== reqStop || state.regularDayType !== reqDay) return;
+    state.regularSchedule = sched;
+  } catch {
+    if (state.regularDayType === reqDay) state.regularSchedule = null;
+  } finally {
+    if (state.selectedKey === reqKey && state.selectedStopId === reqStop && state.regularDayType === reqDay) {
+      state.regularLoading = false;
+      updateRegularScheduleCard(detailShell, state, detailCallbacks);
+    }
+  }
+}
+
+// Focused on-demand single-line live map
+async function openMapOverlay() {
+  if (!state.detail) return;
+  setView('map');
+  syncMapOverlayUI();
+
+  if (!lineMap) {
+    mapLoading.classList.remove('hidden');
+    try {
+      await ensureMapLibre();
+    } catch {
+      mapLoading.classList.add('hidden');
+      showToast(t(state.lang, 'mapLoadError'));
+      return;
+    }
+    mapLoading.classList.add('hidden');
+    lineMap = new LineMap({
+      container: 'map',
+      theme: state.theme,
+      lang: state.lang,
+      onSelectStop: (stopId) => {
+        if (state.selectedStopId !== stopId) {
+          state.selectedStopId = stopId;
+          state.incomingSchedule = null;
+          state.regularSchedule = null;
+          loadBothSchedules();
+        }
+      },
+    });
+  } else {
+    lineMap.resize();
+  }
+
+  pushStateToMap(true);
+}
+
+function pushStateToMap(shouldFit = true) {
+  if (!lineMap || !state.detail) return;
+  const dir = activeDirection();
+  const dirId = dir ? dir.id : 0;
+  const shapes = (state.detail.shapes || []).filter((s) => s.directionId === dirId);
+  lineMap.setLineDirection(
+    state.detail.line,
+    dirId,
+    shapes.length ? shapes : (state.detail.shapes || []),
+    dir?.stops || [],
+    state.selectedStopId,
+    state.vehicles,
+    shouldFit
+  );
+  syncMapOverlayUI();
+}
+
+function syncMapOverlayUI() {
+  if (!state.detail) return;
+  const line = state.detail.line;
+  const dirs = state.detail.directions || [];
+  const activeDir = activeDirection();
+  const dirId = activeDir ? activeDir.id : 0;
+  const dirCount = directionVehiclesCount(dirId);
+  const totalLineCount = lineVehiclesCount(line.feed, line.routeId);
+  const otherCount = Math.max(0, totalLineCount - dirCount);
+
+  mapLineMeta.innerHTML = `
+    <span class="line-badge ${badgeClass(line)}">${escapeHtml(line.shortName)}</span>
+    <span>${escapeHtml(t(state.lang, 'activeVehicles', dirCount))}</span>
+  `;
+
+  if (dirs.length > 1) {
+    mapDirSwitch.classList.remove('hidden');
+    mapDirSwitch.innerHTML = dirs.map((d, i) => `
+      <button class="map-dir-btn ${i === state.directionIdx ? 'active' : ''}" type="button" data-map-dir-idx="${i}">
+        → ${escapeHtml(d.headsign || `${line.shortName} (${d.id})`)}
+      </button>
+    `).join('');
+    mapDirSwitch.querySelectorAll('[data-map-dir-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.dataset.mapDirIdx);
+        if (idx === state.directionIdx) return;
+        state.directionIdx = idx;
+        const nextDir = activeDirection();
+        state.selectedStopId = nextDir?.stops?.[0]?.stopId || null;
+        state.incomingSchedule = null;
+        state.regularSchedule = null;
+        renderDetail();
+        loadBothSchedules();
+        pushStateToMap(true);
+      });
+    });
+  } else {
+    mapDirSwitch.classList.add('hidden');
+    mapDirSwitch.innerHTML = '';
+  }
+
+  if (dirCount === 0) {
+    mapEmptyHint.textContent = otherCount > 0
+      ? t(state.lang, 'noVehiclesWithOther', otherCount)
+      : t(state.lang, 'noVehiclesInDir');
+    mapEmptyHint.classList.remove('hidden');
+  } else {
+    mapEmptyHint.classList.add('hidden');
+  }
+}
+
+// Hash routing (#/, #/line/{feed}/{routeId}, #/line/{feed}/{routeId}/map, legacy #line={feed}:{routeId})
+function handleRoute() {
+  const hash = window.location.hash || '#/';
+
+  let m = /^#\/line\/([TAM])\/([^/]+)\/map$/.exec(hash);
+  if (m) {
+    openLineDetail(m[1], decodeURIComponent(m[2]), true);
+    return;
+  }
+
+  m = /^#\/line\/([TAM])\/([^/]+)$/.exec(hash);
+  if (m) {
+    openLineDetail(m[1], decodeURIComponent(m[2]), false);
+    return;
+  }
+
+  m = /^#line=([TAM]):(.+)$/.exec(hash);
+  if (m) {
+    openLineDetail(m[1], decodeURIComponent(m[2]), false);
+    return;
+  }
+
+  setView('home');
+  updateLiveCountsUI();
+}
+
+window.addEventListener('hashchange', handleRoute);
 
 // Live SSE stream
 const stream = new VehicleStream({
   onSnapshot: (snap) => {
     state.vehicles = snap.vehicles || [];
     vehicleTotalEl.textContent = state.vehicles.length > 0 ? `· ${state.vehicles.length}` : '';
-    transitMap.updateVehicles(state.vehicles);
-    refreshLinesUI();
+    updateLiveCountsUI();
   },
   onStatus: (status) => {
     statusDot.className = `status-dot ${status === 'connected' ? 'connected' : status === 'offline' ? 'offline' : 'connecting'}`;
@@ -258,65 +479,49 @@ const stream = new VehicleStream({
   },
 });
 
-// UI event bindings
+// UI events
 document.querySelectorAll('.filter-pill').forEach((btn) => {
   btn.addEventListener('click', () => {
     state.filter = btn.dataset.filter;
     document.querySelectorAll('.filter-pill').forEach((b) => b.classList.toggle('active', b === btn));
-    transitMap.setFilter(state.filter);
-    refreshLinesUI();
+    updateLiveCountsUI();
   });
 });
 
 searchInput.addEventListener('input', () => {
   state.query = searchInput.value;
   searchClear.classList.toggle('hidden', !state.query);
-  refreshLinesUI();
+  updateLiveCountsUI();
 });
 
 searchClear.addEventListener('click', () => {
   searchInput.value = '';
   state.query = '';
   searchClear.classList.add('hidden');
-  refreshLinesUI();
+  updateLiveCountsUI();
   searchInput.focus();
 });
 
-document.getElementById('btn-back').addEventListener('click', clearLineSelection);
-document.getElementById('btn-fit-line').addEventListener('click', () => transitMap.fitRoute());
-
-document.getElementById('sidebar-toggle').addEventListener('click', () => {
-  document.body.classList.toggle('sidebar-collapsed');
+document.getElementById('btn-back-home').addEventListener('click', () => {
+  location.hash = '#/';
 });
 
-document.getElementById('sheet-handle').addEventListener('click', () => {
-  document.body.classList.toggle('sheet-collapsed');
+document.getElementById('btn-back-detail').addEventListener('click', () => {
+  if (state.detail) {
+    const { feed, routeId } = state.detail.line;
+    location.hash = `#/line/${encodeURIComponent(feed)}/${encodeURIComponent(routeId)}`;
+  } else {
+    location.hash = '#/';
+  }
 });
 
-document.getElementById('btn-theme').addEventListener('click', () => {
-  const next = state.theme === 'dark' ? 'light' : 'dark';
-  localStorage.setItem('krakow_theme', next);
-  applyTheme(next);
-  transitMap.setTheme(next);
-});
+document.getElementById('btn-fit-route').addEventListener('click', () => lineMap && lineMap.fitRoute());
+document.getElementById('btn-zoom-in').addEventListener('click', () => lineMap && lineMap.zoomIn());
+document.getElementById('btn-zoom-out').addEventListener('click', () => lineMap && lineMap.zoomOut());
 
-document.getElementById('btn-lang').addEventListener('click', () => {
-  state.lang = state.lang === 'en' ? 'pl' : 'en';
-  setLang(state.lang);
-  applyStaticI18n(state.lang);
-  document.getElementById('btn-lang').textContent = state.lang === 'en' ? 'PL' : 'EN';
-  transitMap.setLang(state.lang);
-  refreshLinesUI();
-  refreshDetailUI();
-});
-
-document.getElementById('btn-reset-view').addEventListener('click', () => transitMap.resetView());
-document.getElementById('btn-zoom-in').addEventListener('click', () => transitMap.zoomIn());
-document.getElementById('btn-zoom-out').addEventListener('click', () => transitMap.zoomOut());
-
-// Explicit user-triggered geolocation ONLY (never called on load).
 const btnLocate = document.getElementById('btn-locate');
 btnLocate.addEventListener('click', () => {
+  if (!lineMap) return;
   if (!navigator.geolocation) {
     showToast(t(state.lang, 'locNotSupported'));
     return;
@@ -325,7 +530,7 @@ btnLocate.addEventListener('click', () => {
   navigator.geolocation.getCurrentPosition(
     (pos) => {
       btnLocate.classList.remove('locating');
-      transitMap.setUserLocation(pos.coords.longitude, pos.coords.latitude, pos.coords.accuracy);
+      lineMap.setUserLocation(pos.coords.longitude, pos.coords.latitude, pos.coords.accuracy);
     },
     (err) => {
       btnLocate.classList.remove('locating');
@@ -333,6 +538,27 @@ btnLocate.addEventListener('click', () => {
     },
     { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
   );
+});
+
+document.getElementById('btn-theme').addEventListener('click', () => {
+  const next = state.theme === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('krakow_theme', next);
+  applyTheme(next);
+  if (lineMap) lineMap.setTheme(next);
+});
+
+document.getElementById('btn-lang').addEventListener('click', () => {
+  state.lang = state.lang === 'en' ? 'pl' : 'en';
+  setLang(state.lang);
+  applyStaticI18n(state.lang);
+  document.getElementById('btn-lang').textContent = state.lang === 'en' ? 'PL' : 'EN';
+  if (lineMap) lineMap.setLang(state.lang);
+  if (state.view === 'home') updateLiveCountsUI();
+  if (state.detail) {
+    updateAlertsCard(detailShell, state.detail.alerts || [], state.lang);
+    renderDetail();
+  }
+  if (state.view === 'map') syncMapOverlayUI();
 });
 
 // PWA install prompt
@@ -350,7 +576,6 @@ btnInstall.addEventListener('click', async () => {
   btnInstall.classList.add('hidden');
 });
 
-// Online/offline listeners
 window.addEventListener('online', () => {
   offlineBanner.classList.add('hidden');
   stream.stop();
@@ -363,13 +588,13 @@ window.addEventListener('offline', () => {
   statusText.textContent = t(state.lang, 'offline');
 });
 
-// Service Worker registration
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').catch(() => {});
   });
 }
 
-// Start
+// Start (no map loaded until the user clicks "Live map" on a line!)
 loadLines();
 stream.start();
+handleRoute();
