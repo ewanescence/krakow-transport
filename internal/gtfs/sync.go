@@ -37,6 +37,7 @@ type Syncer struct {
 	baseURL  string
 	feeds    []FeedSpec
 	client   *http.Client
+	tempDir  string
 	onSynced func()
 	logger   *slog.Logger
 }
@@ -56,6 +57,12 @@ func NewSyncer(store db.Store, baseURL string, onSynced func(), logger *slog.Log
 	}
 }
 
+// SetTempDir configures the directory used for temporary GTFS ZIP downloads
+// (useful in read-only or FROM scratch containers without /tmp).
+func (s *Syncer) SetTempDir(dir string) {
+	s.tempDir = dir
+}
+
 // RunLoop performs an initial sync (with short retry on failure) and repeats every interval.
 func (s *Syncer) RunLoop(ctx context.Context, interval time.Duration) {
 	backoff := 15 * time.Second
@@ -63,7 +70,7 @@ func (s *Syncer) RunLoop(ctx context.Context, interval time.Duration) {
 		updated, err := s.SyncAll(ctx)
 		if err != nil {
 			s.logger.Warn("gtfs sync finished with errors", "err", err)
-			if !s.hasAnyData(ctx) {
+			if !s.hasAllFeeds(ctx) {
 				select {
 				case <-ctx.Done():
 					return
@@ -87,17 +94,23 @@ func (s *Syncer) RunLoop(ctx context.Context, interval time.Duration) {
 	}
 }
 
-func (s *Syncer) hasAnyData(ctx context.Context) bool {
+func (s *Syncer) hasAllFeeds(ctx context.Context) bool {
 	metas, err := s.store.ListFeedMeta(ctx)
 	if err != nil {
 		return false
 	}
+	have := make(map[string]bool, len(metas))
 	for _, m := range metas {
 		if m.RouteCount > 0 {
-			return true
+			have[m.Feed] = true
 		}
 	}
-	return false
+	for _, f := range s.feeds {
+		if !have[f.Feed] {
+			return false
+		}
+	}
+	return true
 }
 
 // SyncAll checks and imports all configured feeds, returning how many were updated.
@@ -126,6 +139,20 @@ func (s *Syncer) SyncAll(ctx context.Context) (int, error) {
 
 // SyncFeed conditionally downloads a single GTFS ZIP and atomically imports it if changed.
 func (s *Syncer) SyncFeed(ctx context.Context, spec FeedSpec) (bool, error) {
+	changed, err := s.syncFeedOnce(ctx, spec)
+	if err != nil && ctx.Err() == nil {
+		s.logger.Warn("retrying gtfs feed sync after transient error", "feed", spec.Feed, "err", err)
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(2 * time.Second):
+		}
+		return s.syncFeedOnce(ctx, spec)
+	}
+	return changed, err
+}
+
+func (s *Syncer) syncFeedOnce(ctx context.Context, spec FeedSpec) (bool, error) {
 	prev, err := s.store.GetFeedMeta(ctx, spec.Feed)
 	if err != nil {
 		return false, err
@@ -160,7 +187,7 @@ func (s *Syncer) SyncFeed(ctx context.Context, spec FeedSpec) (bool, error) {
 		return false, fmt.Errorf("unexpected status %d from %s", resp.StatusCode, url)
 	}
 
-	tmp, err := os.CreateTemp("", "gtfs-"+spec.Feed+"-*.zip")
+	tmp, err := os.CreateTemp(s.tempDir, "gtfs-"+spec.Feed+"-*.zip")
 	if err != nil {
 		return false, err
 	}

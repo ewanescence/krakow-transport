@@ -6,6 +6,7 @@ services:
     environment:
       PORT: "8080"
       DB_PATH: /data/krakow.db
+      TMPDIR: /data
       ZTP_BASE_URL: https://gtfs.ztp.krakow.pl
       RT_POLL_INTERVAL: 15s
       GTFS_SYNC_INTERVAL: 6h

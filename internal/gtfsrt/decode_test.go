@@ -214,6 +214,47 @@ func TestDecodeAlertTranslations(t *testing.T) {
 	}
 }
 
+func TestDecodeFeedMessageTrailingGarbage(t *testing.T) {
+	var header []byte
+	header = appendStringField(header, 1, "2.0")
+	header = appendVarintField(header, 3, 1700000000)
+
+	var trPL []byte
+	trPL = appendStringField(trPL, 1, "Awaria")
+	trPL = appendStringField(trPL, 2, "pl")
+	var alert []byte
+	alert = appendBytesField(alert, 10, appendBytesField(nil, 1, trPL))
+	var ent []byte
+	ent = appendStringField(ent, 1, "a1")
+	ent = appendBytesField(ent, 5, alert)
+
+	base := appendBytesField(nil, 1, header)
+	base = appendBytesField(base, 2, ent)
+
+	for _, tc := range []struct {
+		name string
+		tail []byte
+	}{
+		{"stale ASCII text", []byte("nie, awaria. Linie 5,10,15 kierowane")},
+		{"zero bytes", []byte{0x00, 0x00, 0x00}},
+		{"invalid wire type", []byte{0x06, 0xFF, 0xFF}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := append(append([]byte(nil), base...), tc.tail...)
+			msg, err := DecodeFeedMessage(payload)
+			if err != nil {
+				t.Fatalf("expected graceful stop on trailing garbage (%s), got err: %v", tc.name, err)
+			}
+			if msg.Header.Version != "2.0" || len(msg.Entities) != 1 || msg.Entities[0].Alert == nil {
+				t.Fatalf("unexpected decoded message: %+v", msg)
+			}
+			if msg.Entities[0].Alert.HeaderText.Text("pl") != "Awaria" {
+				t.Fatalf("unexpected alert text: %+v", msg.Entities[0].Alert.HeaderText)
+			}
+		})
+	}
+}
+
 func TestDecodeErrors(t *testing.T) {
 	cases := []struct {
 		name string

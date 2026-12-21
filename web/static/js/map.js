@@ -26,7 +26,7 @@ const PALETTE = {
 };
 
 function makeArrowIcon(fill, stroke) {
-  const size = 48;
+  const size = 56;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -35,19 +35,19 @@ function makeArrowIcon(fill, stroke) {
 
   // Subtle shadow ring
   ctx.beginPath();
-  ctx.arc(0, 1, 14, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(0,0,0,0.18)';
+  ctx.arc(0, 1, 16, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.2)';
   ctx.fill();
 
   // Main directional badge
   ctx.beginPath();
-  ctx.moveTo(0, -18);
-  ctx.lineTo(10, -6);
-  ctx.arc(0, 1, 12, -0.52, Math.PI + 0.52, false);
+  ctx.moveTo(0, -21);
+  ctx.lineTo(11, -8);
+  ctx.arc(0, 1, 14.5, -0.56, Math.PI + 0.56, false);
   ctx.closePath();
   ctx.fillStyle = fill;
   ctx.fill();
-  ctx.lineWidth = 2.5;
+  ctx.lineWidth = 2.6;
   ctx.strokeStyle = stroke;
   ctx.stroke();
 
@@ -102,20 +102,16 @@ export class TransitMap {
     );
 
     this.map.on('load', () => {
-      this._setupLayers();
-      this.ready = true;
-      this._syncRouteSources();
-      this._renderVehicles(1);
-      this._syncUserSource();
+      this._restoreOverlays();
     });
+  }
 
-    this.map.on('style.load', () => {
-      if (!this.ready) return;
-      this._setupLayers();
-      this._syncRouteSources();
-      this._renderVehicles(1);
-      this._syncUserSource();
-    });
+  _restoreOverlays() {
+    this._setupLayers();
+    this.ready = true;
+    this._syncRouteSources();
+    this._renderVehicles(1);
+    this._syncUserSource();
   }
 
   _setupLayers() {
@@ -220,7 +216,7 @@ export class TransitMap {
           'icon-rotation-alignment': 'map',
           'icon-allow-overlap': true,
           'icon-ignore-placement': true,
-          'icon-size': ['case', ['get', 'selected'], 1.15, 0.92],
+          'icon-size': ['case', ['get', 'selected'], 1.2, 0.96],
         },
         paint: {
           'icon-opacity': ['case', ['get', 'dimmed'], 0.22, 1],
@@ -236,10 +232,10 @@ export class TransitMap {
         layout: {
           'text-field': ['get', 'shortName'],
           'text-font': ['Noto Sans Bold'],
-          'text-size': ['case', ['get', 'selected'], 11, 9.5],
+          'text-size': ['case', ['get', 'selected'], 10.5, ['>', ['length', ['get', 'shortName']], 2], 8.2, 9.5],
           'text-allow-overlap': true,
           'text-ignore-placement': true,
-          'text-offset': [0, 0.08],
+          'text-offset': [0, 0.06],
         },
         paint: {
           'text-color': '#ffffff',
@@ -283,7 +279,11 @@ export class TransitMap {
   setTheme(theme) {
     if (this.theme === theme) return;
     this.theme = theme;
-    this.map.setStyle(STYLES[theme] || STYLES.light);
+    this.ready = false;
+    this.map.once('style.load', () => {
+      this._restoreOverlays();
+    });
+    this.map.setStyle(STYLES[theme] || STYLES.light, { diff: false });
   }
 
   setLang(lang) {

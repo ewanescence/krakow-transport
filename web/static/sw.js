@@ -1,4 +1,4 @@
-const CACHE_NAME = 'krakow-live-v1';
+const CACHE_NAME = 'krakow-live-v3';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -18,7 +18,9 @@ const APP_SHELL = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.addAll(APP_SHELL.map((url) => new Request(url, { cache: 'reload' })))
+    ).then(() => self.skipWaiting())
   );
 });
 
@@ -56,7 +58,7 @@ self.addEventListener('fetch', (event) => {
   // Stale-while-revalidate for app shell assets.
   event.respondWith(
     caches.match(request).then((cached) => {
-      const fetchPromise = fetch(request).then((resp) => {
+      const fetchPromise = fetch(request, { cache: 'no-cache' }).then((resp) => {
         if (resp.ok) {
           const copy = resp.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));

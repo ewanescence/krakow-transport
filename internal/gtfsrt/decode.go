@@ -184,43 +184,80 @@ func equalFoldASCII(a, b string) bool {
 }
 
 // DecodeFeedMessage decodes a serialized GTFS-RT FeedMessage protobuf payload.
+// It tolerates non-truncated trailing bytes after a valid header or entity
+// (observed on ZTP Kraków tram feeds when a shorter update overwrites an older file).
 func DecodeFeedMessage(data []byte) (FeedMessage, error) {
 	var msg FeedMessage
 	r := reader{b: data}
+	hasValid := false
 	for !r.done() {
 		fieldNo, wire, err := r.tag()
 		if err != nil {
+			if hasValid {
+				return msg, nil
+			}
 			return msg, err
 		}
 		switch fieldNo {
 		case 1:
 			if wire != wireBytes {
+				if hasValid {
+					return msg, nil
+				}
 				return msg, fmt.Errorf("gtfsrt: header expected bytes wire type, got %d", wire)
 			}
 			sub, err := r.bytes()
 			if err != nil {
+				if hasValid {
+					return msg, nil
+				}
 				return msg, err
 			}
 			h, err := decodeHeader(sub)
 			if err != nil {
+				if hasValid {
+					return msg, nil
+				}
 				return msg, err
 			}
 			msg.Header = h
+			if h.Version != "" {
+				hasValid = true
+			}
 		case 2:
 			if wire != wireBytes {
+				if hasValid {
+					return msg, nil
+				}
 				return msg, fmt.Errorf("gtfsrt: entity expected bytes wire type, got %d", wire)
 			}
 			sub, err := r.bytes()
 			if err != nil {
+				if hasValid {
+					return msg, nil
+				}
 				return msg, err
 			}
 			e, err := decodeEntity(sub)
 			if err != nil {
+				if hasValid {
+					return msg, nil
+				}
 				return msg, err
 			}
+			if hasValid && e.ID == "" && e.Vehicle == nil && e.TripUpdate == nil && e.Alert == nil {
+				return msg, nil
+			}
 			msg.Entities = append(msg.Entities, e)
+			hasValid = true
 		default:
+			if hasValid && fieldNo < 1000 {
+				return msg, nil
+			}
 			if err := r.skip(wire); err != nil {
+				if hasValid {
+					return msg, nil
+				}
 				return msg, err
 			}
 		}

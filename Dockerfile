@@ -22,7 +22,8 @@ COPY --from=builder --chown=65532:65532 /out/data /data
 COPY --from=builder /out/krakow-transport /krakow-transport
 
 ENV PORT=8080 \
-    DB_PATH=/data/krakow.db
+    DB_PATH=/data/krakow.db \
+    TMPDIR=/data
 
 USER 65532:65532
 EXPOSE 8080

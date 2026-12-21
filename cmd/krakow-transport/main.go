@@ -50,6 +50,7 @@ func main() {
 			logger.Warn("failed to reload realtime lookup after sync", "err", err)
 		}
 	}, logger)
+	syncer.SetTempDir(filepath.Dir(cfg.DBPath))
 
 	go syncer.RunLoop(ctx, cfg.GTFSSyncInterval)
 	go rtSvc.RunLoop(ctx, cfg.RTPollInterval)

@@ -248,9 +248,10 @@ func (s *Server) staticHandler() http.Handler {
 		switch {
 		case strings.HasPrefix(p, "/vendor/"):
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
-		case p == "/" || p == "/index.html" || p == "/sw.js" || p == "/manifest.webmanifest":
+		case p == "/" || p == "/index.html" || p == "/sw.js" || p == "/manifest.webmanifest" ||
+			strings.HasPrefix(p, "/css/") || strings.HasPrefix(p, "/js/"):
 			w.Header().Set("Cache-Control", "no-cache")
-		case strings.HasPrefix(p, "/icons/") || strings.HasPrefix(p, "/css/") || strings.HasPrefix(p, "/js/"):
+		case strings.HasPrefix(p, "/icons/"):
 			w.Header().Set("Cache-Control", "public, max-age=3600")
 		}
 		fileServer.ServeHTTP(w, r)
