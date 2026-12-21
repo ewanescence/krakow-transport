@@ -34,21 +34,50 @@ export class VehicleStream {
     this.es = null;
     this.retryMs = 1500;
     this.timer = null;
+    this.watchdog = null;
+    this.lastEventAt = 0;
     this.closed = false;
   }
 
   start() {
     this.closed = false;
+    this.lastEventAt = Date.now();
     this._connect();
+    clearInterval(this.watchdog);
+    this.watchdog = setInterval(() => this._checkStale(), 15000);
   }
 
   stop() {
     this.closed = true;
     clearTimeout(this.timer);
+    clearInterval(this.watchdog);
+    this.watchdog = null;
     if (this.es) {
       this.es.close();
       this.es = null;
     }
+  }
+
+  async _checkStale() {
+    if (this.closed || !navigator.onLine || document.visibilityState !== 'visible') return;
+    if (Date.now() - this.lastEventAt <= 25000) return;
+
+    // Fallback HTTP fetch if SSE stalled behind a proxy or mobile sleep.
+    try {
+      const snap = await fetchVehicles();
+      if (!this.closed) {
+        this.lastEventAt = Date.now();
+        this.onStatus('connected');
+        this.onSnapshot(snap);
+      }
+    } catch {
+      // Reconnect below will retry.
+    }
+    if (this.es) {
+      this.es.close();
+      this.es = null;
+    }
+    this._connect();
   }
 
   _connect() {
@@ -64,6 +93,7 @@ export class VehicleStream {
     es.addEventListener('vehicles', (ev) => {
       try {
         const snap = JSON.parse(ev.data);
+        this.lastEventAt = Date.now();
         this.retryMs = 1500;
         this.onStatus('connected');
         this.onSnapshot(snap);

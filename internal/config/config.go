@@ -22,7 +22,7 @@ func Load() Config {
 		Port:             envString("PORT", "8080"),
 		DBPath:           envString("DB_PATH", "./data/krakow.db"),
 		ZTPBaseURL:       strings.TrimRight(envString("ZTP_BASE_URL", "https://gtfs.ztp.krakow.pl"), "/"),
-		RTPollInterval:   envDuration("RT_POLL_INTERVAL", 15*time.Second),
+		RTPollInterval:   envDuration("RT_POLL_INTERVAL", 10*time.Second),
 		GTFSSyncInterval: envDuration("GTFS_SYNC_INTERVAL", 6*time.Hour),
 		VehicleTTL:       envDuration("VEHICLE_TTL", 90*time.Second),
 	}

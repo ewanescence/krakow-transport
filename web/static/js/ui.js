@@ -102,9 +102,32 @@ export function renderHomeLines(container, lines, { lang, filter, query, onSelec
   });
 }
 
+export function formatStopOptionLabel(stop, index, nearestStopId, lang) {
+  const base = `${index + 1}. ${stop.name}`;
+  return stop.stopId === nearestStopId ? `${base} (${t(lang, 'nearestTag')})` : base;
+}
+
+export function syncStopOptions(container, stops, selectedStopId, nearestStopId, lang) {
+  const list = stops || [];
+  const idx = Math.max(0, list.findIndex((s) => s.stopId === selectedStopId));
+  const sel = container.querySelector('#stop-select');
+  if (sel) {
+    Array.from(sel.options).forEach((opt, i) => {
+      if (list[i]) {
+        opt.textContent = formatStopOptionLabel(list[i], i, nearestStopId, lang);
+      }
+    });
+    if (selectedStopId) sel.value = selectedStopId;
+  }
+  const prevBtn = container.querySelector('#btn-prev-stop');
+  const nextBtn = container.querySelector('#btn-next-stop');
+  if (prevBtn) prevBtn.disabled = idx <= 0;
+  if (nextBtn) nextBtn.disabled = idx >= list.length - 1;
+}
+
 // Renders the 4 separate card widgets for a selected line.
 export function renderLineDetailShell(container, state, callbacks) {
-  const { detail, directionIdx, selectedStopId, lang, dirVehicleCount } = state;
+  const { detail, directionIdx, selectedStopId, nearestStopId, lang, dirVehicleCount } = state;
   const line = detail.line;
   const dirs = detail.directions || [];
   const activeDir = dirs[directionIdx] || dirs[0] || { id: 0, headsign: '', stops: [] };
@@ -128,7 +151,7 @@ export function renderLineDetailShell(container, state, callbacks) {
   ` : '';
 
   const stopOptions = stops.map((s, i) =>
-    `<option value="${escapeHtml(s.stopId)}" ${s.stopId === selectedStopId ? 'selected' : ''}>${i + 1}. ${escapeHtml(s.name)}</option>`
+    `<option value="${escapeHtml(s.stopId)}" ${s.stopId === selectedStopId ? 'selected' : ''}>${escapeHtml(formatStopOptionLabel(s, i, nearestStopId, lang))}</option>`
   ).join('');
 
   container.innerHTML = `
@@ -194,15 +217,11 @@ export function renderLineDetailShell(container, state, callbacks) {
   }
   const prevBtn = container.querySelector('#btn-prev-stop');
   if (prevBtn) {
-    prevBtn.addEventListener('click', () => {
-      if (stopIndex > 0) callbacks.onSelectStop(stops[stopIndex - 1].stopId);
-    });
+    prevBtn.addEventListener('click', () => callbacks.onStepStop(-1));
   }
   const nextBtn = container.querySelector('#btn-next-stop');
   if (nextBtn) {
-    nextBtn.addEventListener('click', () => {
-      if (stopIndex < stops.length - 1) callbacks.onSelectStop(stops[stopIndex + 1].stopId);
-    });
+    nextBtn.addEventListener('click', () => callbacks.onStepStop(1));
   }
   const mapBtn = container.querySelector('#btn-open-map');
   if (mapBtn) {

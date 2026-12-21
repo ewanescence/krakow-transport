@@ -34,6 +34,9 @@ const DICT = {
     nextStopBtn: 'Next stop',
     nearestStopBtn: 'Select nearest stop',
     nearestStopSelected: (name, dist) => `Nearest stop: ${name} (${dist})`,
+    nearestTag: 'nearest',
+    updatedAgo: (s) => (s <= 1 ? 'just now' : `${s}s ago`),
+    lastGps: 'GPS fix',
     openLiveMap: 'Live map',
     trackOnMap: 'Track on map',
     followingVehicle: (label) => `Following ${label}`,
@@ -103,6 +106,9 @@ const DICT = {
     nextStopBtn: 'Następny przystanek',
     nearestStopBtn: 'Wybierz najbliższy przystanek',
     nearestStopSelected: (name, dist) => `Najbliższy przystanek: ${name} (${dist})`,
+    nearestTag: 'najbliższy',
+    updatedAgo: (s) => (s <= 1 ? 'przed chwilą' : `${s} s temu`),
+    lastGps: 'Sygnał GPS',
     openLiveMap: 'Mapa na żywo',
     trackOnMap: 'Śledź na mapie',
     followingVehicle: (label) => `Śledzenie: ${label}`,
@@ -151,9 +157,9 @@ export function setLang(lang) {
   document.documentElement.lang = lang;
 }
 
-export function t(lang, key, arg) {
+export function t(lang, key, ...args) {
   const entry = (DICT[lang] && DICT[lang][key]) || DICT.en[key] || key;
-  return typeof entry === 'function' ? entry(arg) : entry;
+  return typeof entry === 'function' ? entry(...args) : entry;
 }
 
 export function applyStaticI18n(lang) {

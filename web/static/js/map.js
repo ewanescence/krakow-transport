@@ -216,7 +216,7 @@ export class LineMap {
     this.displayVehicles = new Map();
     this.animFrame = null;
     this.animStart = 0;
-    this.animDuration = 12000;
+    this.animDuration = 9500;
     this.activePopup = null;
     this.activePopupVehId = null;
     this.ready = false;
@@ -489,7 +489,7 @@ export class LineMap {
       if (v.directionId !== this.directionId) continue;
       nextTargets.set(v.id, v);
       const prev = prevDisplay.get(v.id);
-      if (prev && approxMeters(prev.lat, prev.lon, v.lat, v.lon) < 600) {
+      if (prev && approxMeters(prev.lat, prev.lon, v.lat, v.lon) < 1200) {
         nextDisplay.set(v.id, { fromLat: prev.lat, fromLon: prev.lon, lat: prev.lat, lon: prev.lon });
       } else {
         nextDisplay.set(v.id, { fromLat: v.lat, fromLon: v.lon, lat: v.lat, lon: v.lon });
@@ -512,6 +512,7 @@ export class LineMap {
       const updated = this.targetVehicles.get(this.activePopupVehId);
       if (updated) {
         this.activePopup.setLngLat([updated.lon, updated.lat]);
+        this.activePopup.setHTML(this._vehiclePopupHTML(updated));
       } else {
         this.activePopup.remove();
       }
@@ -674,9 +675,7 @@ export class LineMap {
     }
   }
 
-  showVehiclePopup(v) {
-    if (this.activePopup) this.activePopup.remove();
-
+  _vehiclePopupHTML(v) {
     const badgeClass = v.isNight ? 'night' : v.mode === 'tram' ? 'tram' : 'bus';
     const modeLabel = v.isNight ? t(this.lang, 'night') : t(this.lang, v.mode);
     const delayMin = typeof v.delaySec === 'number' ? Math.round(v.delaySec / 60) : null;
@@ -685,8 +684,9 @@ export class LineMap {
       : delayMin === 0
         ? `<span class="delay-badge ontime">${escapeHtml(t(this.lang, 'onTime'))}</span>`
         : `<span class="delay-badge ${delayMin > 0 ? 'late' : 'early'}">${escapeHtml(t(this.lang, 'delayMin', delayMin))}</span>`;
+    const gpsAgeSec = v.timestamp > 0 ? Math.max(0, Math.round(Date.now() / 1000 - v.timestamp)) : null;
 
-    const html = `
+    return `
       <div class="popup-head">
         <span class="line-badge ${badgeClass}">${escapeHtml(v.shortName)}</span>
         <div class="popup-title">${escapeHtml(v.headsign || modeLabel)}</div>
@@ -695,11 +695,16 @@ export class LineMap {
       ${v.nextStopName ? `<div class="popup-row"><span>${escapeHtml(t(this.lang, 'nextStop'))}</span><strong>${escapeHtml(v.nextStopName)}</strong></div>` : ''}
       ${delayBadge ? `<div class="popup-row"><span>${escapeHtml(t(this.lang, 'delay'))}</span>${delayBadge}</div>` : ''}
       ${v.label ? `<div class="popup-row"><span>${escapeHtml(t(this.lang, 'vehicle'))}</span><span>${escapeHtml(v.label)}</span></div>` : ''}
+      ${gpsAgeSec !== null ? `<div class="popup-row"><span>${escapeHtml(t(this.lang, 'lastGps'))}</span><span>${escapeHtml(t(this.lang, 'updatedAgo', gpsAgeSec))}</span></div>` : ''}
     `;
+  }
+
+  showVehiclePopup(v) {
+    if (this.activePopup) this.activePopup.remove();
 
     const popup = new maplibregl.Popup({ offset: 24, maxWidth: '280px' })
       .setLngLat([v.lon, v.lat])
-      .setHTML(html)
+      .setHTML(this._vehiclePopupHTML(v))
       .addTo(this.map);
 
     this.activePopup = popup;

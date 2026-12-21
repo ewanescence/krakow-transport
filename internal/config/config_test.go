@@ -23,7 +23,7 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.ZTPBaseURL != "https://gtfs.ztp.krakow.pl" {
 		t.Fatalf("unexpected ZTPBaseURL: %q", cfg.ZTPBaseURL)
 	}
-	if cfg.RTPollInterval != 15*time.Second {
+	if cfg.RTPollInterval != 10*time.Second {
 		t.Fatalf("unexpected RTPollInterval: %v", cfg.RTPollInterval)
 	}
 	if cfg.GTFSSyncInterval != 6*time.Hour {

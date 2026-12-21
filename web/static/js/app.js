@@ -1,4 +1,4 @@
-import { fetchLineDetail, fetchLines, fetchStopSchedule, VehicleStream } from './api.js';
+import { fetchLineDetail, fetchLines, fetchStopSchedule, fetchVehicles, VehicleStream } from './api.js';
 import { applyStaticI18n, escapeHtml, detectLang, setLang, t } from './i18n.js';
 import { ensureMapLibre, LineMap } from './map.js';
 import {
@@ -6,6 +6,7 @@ import {
   renderHomeLines,
   renderLineDetailShell,
   showToast,
+  syncStopOptions,
   updateAlertsCard,
   updateIncomingCard,
   updateRegularScheduleCard,
@@ -30,6 +31,7 @@ const state = {
   detail: null,
   directionIdx: 0,
   selectedStopId: null,
+  nearestStopId: null,
   incomingSchedule: null,
   incomingLoading: false,
   incomingUpdatedAt: '',
@@ -38,11 +40,13 @@ const state = {
   regularLoading: false,
   pendingFollowVehicleId: null,
   followedVehicle: null,
+  lastSnapshotAt: 0,
   deferredInstall: null,
 };
 
 let lineMap = null;
 let incomingTimer = null;
+let mapAgeTimer = null;
 
 function detectTheme() {
   const saved = localStorage.getItem('krakow_theme');
@@ -142,12 +146,15 @@ async function selectNearestStop({ silent = false } = {}) {
       if (state.selectedKey !== reqKey || state.directionIdx !== reqDirIdx) return;
       const hit = findNearestStop(activeDirection()?.stops || [], pos.coords.latitude, pos.coords.longitude);
       if (!hit) return;
+      state.nearestStopId = hit.stop.stopId;
       if (state.selectedStopId !== hit.stop.stopId) {
         state.selectedStopId = hit.stop.stopId;
         state.incomingSchedule = null;
         state.regularSchedule = null;
         updateStepButtons();
         loadBothSchedules();
+      } else {
+        updateStepButtons();
       }
       if (!silent) {
         showToast(t(state.lang, 'nearestStopSelected', hit.stop.name, formatDistance(hit.distanceMeters)));
@@ -221,6 +228,33 @@ function setView(view) {
   } else {
     stopIncomingTimer();
   }
+
+  if (view === 'map') {
+    startMapAgeTimer();
+  } else {
+    stopMapAgeTimer();
+  }
+}
+
+function startMapAgeTimer() {
+  stopMapAgeTimer();
+  mapAgeTimer = setInterval(() => {
+    if (state.view === 'map' && state.detail) {
+      updateMapAgeLabel();
+    }
+  }, 1000);
+}
+
+function stopMapAgeTimer() {
+  clearInterval(mapAgeTimer);
+  mapAgeTimer = null;
+}
+
+function updateMapAgeLabel() {
+  const el = mapLineMeta.querySelector('[data-map-age]');
+  if (!el || !state.lastSnapshotAt) return;
+  const ageSec = Math.max(0, Math.floor((Date.now() - state.lastSnapshotAt) / 1000));
+  el.textContent = `· ${t(state.lang, 'updatedAgo', ageSec)}`;
 }
 
 function startIncomingTimer() {
@@ -286,6 +320,7 @@ const detailCallbacks = {
     state.directionIdx = idx;
     const dir = activeDirection();
     state.selectedStopId = dir?.stops?.[0]?.stopId || null;
+    state.nearestStopId = null;
     state.incomingSchedule = null;
     state.regularSchedule = null;
     renderDetail();
@@ -299,6 +334,15 @@ const detailCallbacks = {
     state.regularSchedule = null;
     updateStepButtons();
     loadBothSchedules();
+  },
+  onStepStop: (delta) => {
+    const stops = activeDirection()?.stops || [];
+    if (stops.length === 0) return;
+    const curIdx = Math.max(0, stops.findIndex((s) => s.stopId === state.selectedStopId));
+    const nextIdx = Math.min(stops.length - 1, Math.max(0, curIdx + delta));
+    if (nextIdx !== curIdx) {
+      detailCallbacks.onSelectStop(stops[nextIdx].stopId);
+    }
   },
   onNearestStop: () => {
     selectNearestStop({ silent: false });
@@ -337,14 +381,7 @@ const detailCallbacks = {
 
 function updateStepButtons() {
   const dir = activeDirection();
-  const stops = dir?.stops || [];
-  const idx = Math.max(0, stops.findIndex((s) => s.stopId === state.selectedStopId));
-  const sel = detailShell.querySelector('#stop-select');
-  if (sel && state.selectedStopId) sel.value = state.selectedStopId;
-  const prevBtn = detailShell.querySelector('#btn-prev-stop');
-  const nextBtn = detailShell.querySelector('#btn-next-stop');
-  if (prevBtn) prevBtn.disabled = idx <= 0;
-  if (nextBtn) nextBtn.disabled = idx >= stops.length - 1;
+  syncStopOptions(detailShell, dir?.stops || [], state.selectedStopId, state.nearestStopId, state.lang);
 }
 
 function renderDetail() {
@@ -382,6 +419,7 @@ async function openLineDetail(feed, routeId, showMapAfter = false) {
     state.detail = null;
     state.directionIdx = 0;
     state.selectedStopId = null;
+    state.nearestStopId = null;
     state.incomingSchedule = null;
     state.regularSchedule = null;
     state.incomingUpdatedAt = '';
@@ -477,6 +515,16 @@ async function openMapOverlay() {
   setView('map');
   syncMapOverlayUI();
 
+  // Pull a fresh snapshot immediately if the last SSE update is older than 8s.
+  if (!state.lastSnapshotAt || Date.now() - state.lastSnapshotAt > 8000) {
+    fetchVehicles().then((snap) => {
+      state.vehicles = snap.vehicles || [];
+      state.lastSnapshotAt = Date.now();
+      vehicleTotalEl.textContent = state.vehicles.length > 0 ? `· ${state.vehicles.length}` : '';
+      updateLiveCountsUI();
+    }).catch(() => {});
+  }
+
   if (!lineMap) {
     mapLoading.classList.remove('hidden');
     try {
@@ -548,9 +596,13 @@ function syncMapOverlayUI() {
   const totalLineCount = lineVehiclesCount(line.feed, line.routeId);
   const otherCount = Math.max(0, totalLineCount - dirCount);
 
+  const ageText = state.lastSnapshotAt
+    ? `· ${t(state.lang, 'updatedAgo', Math.max(0, Math.floor((Date.now() - state.lastSnapshotAt) / 1000)))}`
+    : '';
   mapLineMeta.innerHTML = `
     <span class="line-badge ${badgeClass(line)}">${escapeHtml(line.shortName)}</span>
     <span>${escapeHtml(t(state.lang, 'activeVehicles', dirCount))}</span>
+    <span class="card-subtitle" data-map-age>${escapeHtml(ageText)}</span>
   `;
 
   if (dirs.length > 1) {
@@ -621,6 +673,7 @@ window.addEventListener('hashchange', handleRoute);
 const stream = new VehicleStream({
   onSnapshot: (snap) => {
     state.vehicles = snap.vehicles || [];
+    state.lastSnapshotAt = Date.now();
     vehicleTotalEl.textContent = state.vehicles.length > 0 ? `· ${state.vehicles.length}` : '';
     updateLiveCountsUI();
   },
