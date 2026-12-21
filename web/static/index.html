@@ -101,9 +101,20 @@
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>
           <span data-i18n="backToLine">Back to line</span>
         </button>
-        <div id="map-line-meta" class="map-line-meta"></div>
+        <button id="btn-map-vehicles" class="map-line-meta" type="button" data-i18n-title="toggleVehiclesList" aria-label="Show vehicles list" aria-expanded="false" aria-controls="map-vehicles-panel">
+          <span id="map-line-meta"></span>
+          <svg class="map-meta-chevron" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <div class="map-header-actions">
+          <button id="btn-map-lang" class="pill-btn" type="button" aria-label="Switch language">PL</button>
+          <button id="btn-map-theme" class="icon-btn" type="button" data-i18n-title="toggleTheme" aria-label="Toggle theme" title="Toggle theme">
+            <svg id="map-icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <svg id="map-icon-sun" class="hidden" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          </button>
+        </div>
       </div>
       <div id="map-dir-switch" class="map-dir-switch hidden"></div>
+      <div id="map-vehicles-panel" class="map-vehicles-panel hidden" role="region" data-i18n-title="vehiclesListTitle"></div>
     </div>
 
     <div id="map-follow-bar" class="map-follow-bar hidden" role="status" aria-live="polite">

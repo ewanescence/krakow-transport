@@ -40,6 +40,7 @@ const state = {
   regularLoading: false,
   pendingFollowVehicleId: null,
   followedVehicle: null,
+  mapVehiclesOpen: false,
   lastSnapshotAt: 0,
   deferredInstall: null,
 };
@@ -59,13 +60,46 @@ function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
   document.getElementById('icon-moon').classList.toggle('hidden', theme === 'dark');
   document.getElementById('icon-sun').classList.toggle('hidden', theme !== 'dark');
+  const mapMoon = document.getElementById('map-icon-moon');
+  const mapSun = document.getElementById('map-icon-sun');
+  if (mapMoon) mapMoon.classList.toggle('hidden', theme === 'dark');
+  if (mapSun) mapSun.classList.toggle('hidden', theme !== 'dark');
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.content = theme === 'dark' ? '#0b1220' : '#0064a7';
 }
 
+function toggleTheme() {
+  const next = state.theme === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('krakow_theme', next);
+  applyTheme(next);
+  if (lineMap) lineMap.setTheme(next);
+}
+
+function toggleLanguage() {
+  state.lang = state.lang === 'en' ? 'pl' : 'en';
+  setLang(state.lang);
+  applyStaticI18n(state.lang);
+  const nextLabel = state.lang === 'en' ? 'PL' : 'EN';
+  document.getElementById('btn-lang').textContent = nextLabel;
+  const mapLangBtn = document.getElementById('btn-map-lang');
+  if (mapLangBtn) mapLangBtn.textContent = nextLabel;
+  if (lineMap) lineMap.setLang(state.lang);
+  if (state.view === 'home') updateLiveCountsUI();
+  if (state.detail) {
+    updateAlertsCard(detailShell, state.detail.alerts || [], state.lang);
+    renderDetail();
+  }
+  if (state.view === 'map') {
+    syncMapOverlayUI();
+    updateFollowBar(state.followedVehicle);
+  }
+}
+
 applyTheme(state.theme);
 applyStaticI18n(state.lang);
-document.getElementById('btn-lang').textContent = state.lang === 'en' ? 'PL' : 'EN';
+const initLangLabel = state.lang === 'en' ? 'PL' : 'EN';
+document.getElementById('btn-lang').textContent = initLangLabel;
+document.getElementById('btn-map-lang').textContent = initLangLabel;
 
 // DOM refs
 const viewHome = document.getElementById('view-home');
@@ -80,6 +114,8 @@ const offlineBanner = document.getElementById('offline-banner');
 const searchInput = document.getElementById('search-input');
 const searchClear = document.getElementById('search-clear');
 const mapLineMeta = document.getElementById('map-line-meta');
+const btnMapVehicles = document.getElementById('btn-map-vehicles');
+const mapVehiclesPanel = document.getElementById('map-vehicles-panel');
 const mapDirSwitch = document.getElementById('map-dir-switch');
 const mapFollowBar = document.getElementById('map-follow-bar');
 const mapFollowInfo = document.getElementById('map-follow-info');
@@ -175,6 +211,9 @@ function updateFollowBar(veh) {
   if (!veh || state.view !== 'map') {
     mapFollowBar.classList.add('hidden');
     mapFollowInfo.innerHTML = '';
+    if (state.view === 'map' && state.mapVehiclesOpen) {
+      renderMapVehiclesPanel();
+    }
     return;
   }
   const label = veh.label || veh.shortName;
@@ -186,6 +225,76 @@ function updateFollowBar(veh) {
     <span>${escapeHtml(detailText)}</span>
   `;
   mapFollowBar.classList.remove('hidden');
+  if (state.mapVehiclesOpen) {
+    renderMapVehiclesPanel();
+  }
+}
+
+function setMapVehiclesOpen(open) {
+  state.mapVehiclesOpen = open;
+  btnMapVehicles.setAttribute('aria-expanded', open ? 'true' : 'false');
+  mapVehiclesPanel.classList.toggle('hidden', !open);
+  if (open) {
+    renderMapVehiclesPanel();
+  }
+}
+
+function renderMapVehiclesPanel() {
+  if (!state.detail) {
+    mapVehiclesPanel.innerHTML = '';
+    return;
+  }
+  const { feed, routeId } = state.detail.line;
+  const activeDir = activeDirection();
+  const dirId = activeDir ? activeDir.id : 0;
+  const prevScroll = mapVehiclesPanel.scrollTop;
+
+  const list = state.vehicles
+    .filter((v) => v.feed === feed && v.routeId === routeId && v.directionId === dirId)
+    .sort((a, b) => String(a.label || a.id).localeCompare(String(b.label || b.id), undefined, { numeric: true }));
+
+  if (list.length === 0) {
+    mapVehiclesPanel.innerHTML = `<div class="empty-inline" style="padding:14px 8px">${escapeHtml(t(state.lang, 'noVehiclesList'))}</div>`;
+    return;
+  }
+
+  const followedId = state.followedVehicle ? state.followedVehicle.id : null;
+  mapVehiclesPanel.innerHTML = `
+    <div class="map-veh-heading">${escapeHtml(t(state.lang, 'vehiclesListTitle'))} (${list.length})</div>
+    <div class="map-veh-list">
+      ${list.map((v) => {
+        const delayMin = typeof v.delaySec === 'number' ? Math.round(v.delaySec / 60) : null;
+        const badge = delayMin === null
+          ? ''
+          : delayMin === 0
+            ? `<span class="delay-badge ontime">${escapeHtml(t(state.lang, 'onTime'))}</span>`
+            : `<span class="delay-badge ${delayMin > 0 ? 'late' : 'early'}">${escapeHtml(t(state.lang, 'delayMin', delayMin))}</span>`;
+        const title = v.label ? `${t(state.lang, v.mode)} #${v.label}` : `${t(state.lang, v.mode)} ${v.shortName}`;
+        const sub = v.nextStopName ? `→ ${v.nextStopName}` : (v.headsign || v.operator);
+        return `
+          <button class="map-veh-item ${v.id === followedId ? 'active' : ''}" type="button" data-map-veh-id="${escapeHtml(v.id)}">
+            <span class="map-veh-main">
+              <span class="map-veh-title">${escapeHtml(title)}</span>
+              <span class="map-veh-sub">${escapeHtml(sub)}</span>
+            </span>
+            ${badge}
+          </button>
+        `;
+      }).join('')}
+    </div>
+  `;
+
+  mapVehiclesPanel.querySelectorAll('[data-map-veh-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (!lineMap) return;
+      lineMap.followVehicle(btn.dataset.mapVehId, true);
+      if (window.innerWidth <= 768) {
+        setMapVehiclesOpen(false);
+      }
+    });
+  });
+
+  mapVehiclesPanel.scrollTop = prevScroll;
 }
 
 function activeDirection() {
@@ -221,6 +330,7 @@ function setView(view) {
   if (view !== 'map') {
     if (lineMap) lineMap.stopFollowing();
     updateFollowBar(null);
+    setMapVehiclesOpen(false);
   }
 
   if (view === 'detail') {
@@ -639,6 +749,10 @@ function syncMapOverlayUI() {
   } else {
     mapEmptyHint.classList.add('hidden');
   }
+
+  if (state.mapVehiclesOpen) {
+    renderMapVehiclesPanel();
+  }
 }
 
 // Hash routing (#/, #/line/{feed}/{routeId}, #/line/{feed}/{routeId}/map, legacy #line={feed}:{routeId})
@@ -752,29 +866,13 @@ btnLocate.addEventListener('click', () => {
   );
 });
 
-document.getElementById('btn-theme').addEventListener('click', () => {
-  const next = state.theme === 'dark' ? 'light' : 'dark';
-  localStorage.setItem('krakow_theme', next);
-  applyTheme(next);
-  if (lineMap) lineMap.setTheme(next);
+btnMapVehicles.addEventListener('click', () => {
+  setMapVehiclesOpen(!state.mapVehiclesOpen);
 });
-
-document.getElementById('btn-lang').addEventListener('click', () => {
-  state.lang = state.lang === 'en' ? 'pl' : 'en';
-  setLang(state.lang);
-  applyStaticI18n(state.lang);
-  document.getElementById('btn-lang').textContent = state.lang === 'en' ? 'PL' : 'EN';
-  if (lineMap) lineMap.setLang(state.lang);
-  if (state.view === 'home') updateLiveCountsUI();
-  if (state.detail) {
-    updateAlertsCard(detailShell, state.detail.alerts || [], state.lang);
-    renderDetail();
-  }
-  if (state.view === 'map') {
-    syncMapOverlayUI();
-    updateFollowBar(state.followedVehicle);
-  }
-});
+document.getElementById('btn-theme').addEventListener('click', toggleTheme);
+document.getElementById('btn-map-theme').addEventListener('click', toggleTheme);
+document.getElementById('btn-lang').addEventListener('click', toggleLanguage);
+document.getElementById('btn-map-lang').addEventListener('click', toggleLanguage);
 
 // PWA install prompt
 const btnInstall = document.getElementById('btn-install');

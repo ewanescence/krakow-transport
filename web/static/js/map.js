@@ -16,6 +16,7 @@ const PALETTE = {
     nightBorder: '#ffcc00',
     halo: '#ffffff',
     stopFill: '#ffffff',
+    stopText: '#0f172a',
   },
   dark: {
     tram: '#1d82d2',
@@ -24,6 +25,7 @@ const PALETTE = {
     nightBorder: '#ffcc00',
     halo: '#0f172a',
     stopFill: '#0f172a',
+    stopText: '#f1f5f9',
   },
 };
 
@@ -210,7 +212,7 @@ export class LineMap {
     this.focusedStopId = null;
     this.userLocation = null;
     this.followedVehicleId = null;
-    this.isEasingToFollow = false;
+    this.isCameraAnimating = false;
 
     this.targetVehicles = new Map();
     this.displayVehicles = new Map();
@@ -298,6 +300,29 @@ export class LineMap {
           'circle-color': ['case', ['get', 'focused'], ['get', 'color'], pal.stopFill],
           'circle-stroke-color': ['case', ['get', 'focused'], pal.halo, ['get', 'color']],
           'circle-stroke-width': ['case', ['get', 'focused'], 2.8, 2.4],
+        },
+      });
+    }
+
+    if (!this.map.getLayer('route-stop-labels')) {
+      this.map.addLayer({
+        id: 'route-stop-labels',
+        type: 'symbol',
+        source: 'route-stops',
+        minzoom: 12,
+        layout: {
+          'text-field': ['get', 'name'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': ['case', ['get', 'focused'], 12.5, 11],
+          'text-variable-anchor': ['left', 'right', 'top', 'bottom'],
+          'text-radial-offset': 0.9,
+          'symbol-sort-key': ['case', ['get', 'focused'], 0, 1],
+          'text-allow-overlap': false,
+        },
+        paint: {
+          'text-color': ['case', ['get', 'focused'], ['get', 'color'], pal.stopText],
+          'text-halo-color': pal.halo,
+          'text-halo-width': 2,
         },
       });
     }
@@ -395,18 +420,29 @@ export class LineMap {
       if (this.followedVehicleId) this.stopFollowing();
     });
 
-    this.map.on('click', 'route-stop-dots', (ev) => {
+    const selectStopFromLayer = (ev) => {
       const f = ev.features && ev.features[0];
       if (!f) return;
       this.focusedStopId = f.properties.stopId;
       this._syncRouteSources();
       if (this.onSelectStop) this.onSelectStop(f.properties.stopId);
-    });
+    };
 
-    for (const layer of ['vehicles-icon', 'vehicles-label', 'route-stop-dots']) {
+    this.map.on('click', 'route-stop-dots', selectStopFromLayer);
+    this.map.on('click', 'route-stop-labels', selectStopFromLayer);
+
+    for (const layer of ['vehicles-icon', 'vehicles-label', 'route-stop-dots', 'route-stop-labels']) {
       this.map.on('mouseenter', layer, () => { this.map.getCanvas().style.cursor = 'pointer'; });
       this.map.on('mouseleave', layer, () => { this.map.getCanvas().style.cursor = ''; });
     }
+  }
+
+  _followedLngLat() {
+    if (!this.followedVehicleId) return null;
+    const veh = this.targetVehicles.get(this.followedVehicleId);
+    if (!veh) return null;
+    const d = this.displayVehicles.get(this.followedVehicleId);
+    return d ? [d.lon, d.lat] : [veh.lon, veh.lat];
   }
 
   followVehicle(vehId, openPopup = true) {
@@ -418,9 +454,9 @@ export class LineMap {
 
     const d = this.displayVehicles.get(vehId);
     const lngLat = d ? [d.lon, d.lat] : [veh.lon, veh.lat];
-    this.isEasingToFollow = true;
+    this.isCameraAnimating = true;
     this.map.once('moveend', () => {
-      this.isEasingToFollow = false;
+      this.isCameraAnimating = false;
     });
     this.map.easeTo({
       center: lngLat,
@@ -434,7 +470,7 @@ export class LineMap {
   stopFollowing() {
     if (!this.followedVehicleId) return;
     this.followedVehicleId = null;
-    this.isEasingToFollow = false;
+    this.isCameraAnimating = false;
     if (this.onFollowChange) this.onFollowChange(null);
     this._renderVehicles(1);
   }
@@ -553,8 +589,22 @@ export class LineMap {
     });
   }
 
-  zoomIn() { this.map.zoomIn({ duration: 250 }); }
-  zoomOut() { this.map.zoomOut({ duration: 250 }); }
+  _stepZoom(delta) {
+    const targetZoom = Math.min(18.5, Math.max(9.5, this.map.getZoom() + delta));
+    const followed = this._followedLngLat();
+    this.isCameraAnimating = true;
+    this.map.once('moveend', () => {
+      this.isCameraAnimating = false;
+    });
+    const opts = { zoom: targetZoom, duration: 220 };
+    if (followed) {
+      opts.center = followed;
+    }
+    this.map.easeTo(opts);
+  }
+
+  zoomIn() { this._stepZoom(1); }
+  zoomOut() { this._stepZoom(-1); }
 
   setUserLocation(lon, lat, accuracyMeters) {
     this.userLocation = { lon, lat, accuracy: accuracyMeters || 30 };
@@ -667,8 +717,13 @@ export class LineMap {
 
     src.setData({ type: 'FeatureCollection', features });
 
-    if (followLngLat && !this.isEasingToFollow) {
-      this.map.setCenter(followLngLat);
+    if (followLngLat) {
+      if (!this.isCameraAnimating && !this.map.isZooming()) {
+        const cur = this.map.getCenter();
+        if (Math.abs(cur.lng - followLngLat[0]) > 1e-6 || Math.abs(cur.lat - followLngLat[1]) > 1e-6) {
+          this.map.setCenter(followLngLat);
+        }
+      }
       if (this.activePopup && this.activePopupVehId === this.followedVehicleId) {
         this.activePopup.setLngLat(followLngLat);
       }
