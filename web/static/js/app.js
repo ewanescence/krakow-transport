@@ -36,6 +36,8 @@ const state = {
   regularDayType: defaultDayType(),
   regularSchedule: null,
   regularLoading: false,
+  pendingFollowVehicleId: null,
+  followedVehicle: null,
   deferredInstall: null,
 };
 
@@ -75,8 +77,109 @@ const searchInput = document.getElementById('search-input');
 const searchClear = document.getElementById('search-clear');
 const mapLineMeta = document.getElementById('map-line-meta');
 const mapDirSwitch = document.getElementById('map-dir-switch');
+const mapFollowBar = document.getElementById('map-follow-bar');
+const mapFollowInfo = document.getElementById('map-follow-info');
 const mapEmptyHint = document.getElementById('map-empty-hint');
 const mapLoading = document.getElementById('map-loading');
+
+function haversineMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a = Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) *
+    Math.sin(dLon / 2) ** 2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function findNearestStop(stops, lat, lon) {
+  let best = null;
+  let bestDist = Infinity;
+  for (const s of stops || []) {
+    const d = haversineMeters(lat, lon, s.lat, s.lon);
+    if (d < bestDist) {
+      bestDist = d;
+      best = s;
+    }
+  }
+  return best ? { stop: best, distanceMeters: bestDist } : null;
+}
+
+function formatDistance(meters) {
+  if (meters < 1000) return `${Math.round(meters / 10) * 10} m`;
+  return `${(meters / 1000).toFixed(1)} km`;
+}
+
+async function selectNearestStop({ silent = false } = {}) {
+  const dir = activeDirection();
+  const stops = dir?.stops || [];
+  if (!state.detail || stops.length === 0) return;
+
+  if (!navigator.geolocation) {
+    if (!silent) showToast(t(state.lang, 'locNotSupported'));
+    return;
+  }
+
+  // Automatic lookup runs ONLY if geolocation permission was already granted.
+  if (silent) {
+    if (!navigator.permissions || !navigator.permissions.query) return;
+    try {
+      const perm = await navigator.permissions.query({ name: 'geolocation' });
+      if (perm.state !== 'granted') return;
+    } catch {
+      return;
+    }
+  }
+
+  const reqKey = state.selectedKey;
+  const reqDirIdx = state.directionIdx;
+  const btn = detailShell.querySelector('#btn-nearest-stop');
+  if (!silent && btn) btn.classList.add('locating');
+
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      if (!silent && btn) btn.classList.remove('locating');
+      if (state.selectedKey !== reqKey || state.directionIdx !== reqDirIdx) return;
+      const hit = findNearestStop(activeDirection()?.stops || [], pos.coords.latitude, pos.coords.longitude);
+      if (!hit) return;
+      if (state.selectedStopId !== hit.stop.stopId) {
+        state.selectedStopId = hit.stop.stopId;
+        state.incomingSchedule = null;
+        state.regularSchedule = null;
+        updateStepButtons();
+        loadBothSchedules();
+      }
+      if (!silent) {
+        showToast(t(state.lang, 'nearestStopSelected', hit.stop.name, formatDistance(hit.distanceMeters)));
+      }
+    },
+    (err) => {
+      if (!silent && btn) btn.classList.remove('locating');
+      if (!silent) {
+        showToast(t(state.lang, err.code === 1 ? 'locDenied' : 'locUnavailable'));
+      }
+    },
+    { enableHighAccuracy: !silent, timeout: silent ? 5000 : 10000, maximumAge: silent ? 60000 : 30000 }
+  );
+}
+
+function updateFollowBar(veh) {
+  state.followedVehicle = veh || null;
+  if (!veh || state.view !== 'map') {
+    mapFollowBar.classList.add('hidden');
+    mapFollowInfo.innerHTML = '';
+    return;
+  }
+  const label = veh.label || veh.shortName;
+  const detailText = veh.nextStopName
+    ? `${t(state.lang, 'followingVehicle', label)} · ${veh.nextStopName}`
+    : t(state.lang, 'followingVehicle', label);
+  mapFollowInfo.innerHTML = `
+    <span class="line-badge ${badgeClass(veh)}">${escapeHtml(veh.shortName)}</span>
+    <span>${escapeHtml(detailText)}</span>
+  `;
+  mapFollowBar.classList.remove('hidden');
+}
 
 function activeDirection() {
   if (!state.detail) return null;
@@ -107,6 +210,11 @@ function setView(view) {
   viewDetail.classList.toggle('hidden', view !== 'detail');
   viewMap.classList.toggle('hidden', view !== 'map');
   document.body.classList.toggle('map-open', view === 'map');
+
+  if (view !== 'map') {
+    if (lineMap) lineMap.stopFollowing();
+    updateFollowBar(null);
+  }
 
   if (view === 'detail') {
     startIncomingTimer();
@@ -161,6 +269,9 @@ function updateLiveCountsUI() {
     const dirCount = dir ? directionVehiclesCount(dir.id) : 0;
     const mapBtnCount = detailShell.querySelector('[data-map-dir-count]');
     if (mapBtnCount) mapBtnCount.textContent = String(dirCount);
+    if (state.view === 'detail' && state.incomingSchedule) {
+      updateIncomingCard(detailShell, state, detailCallbacks);
+    }
   }
 
   if (state.view === 'map') {
@@ -179,6 +290,7 @@ const detailCallbacks = {
     state.regularSchedule = null;
     renderDetail();
     loadBothSchedules();
+    selectNearestStop({ silent: true });
   },
   onSelectStop: (stopId) => {
     if (state.selectedStopId === stopId || !state.detail) return;
@@ -188,6 +300,28 @@ const detailCallbacks = {
     updateStepButtons();
     loadBothSchedules();
   },
+  onNearestStop: () => {
+    selectNearestStop({ silent: false });
+  },
+  onSelectIncoming: (tripId) => {
+    if (!state.detail) return;
+    const { feed, routeId } = state.detail.line;
+    const veh = tripId
+      ? state.vehicles.find((v) => v.feed === feed && v.routeId === routeId && v.tripId === tripId)
+      : null;
+    if (veh) {
+      const dirs = state.detail.directions || [];
+      const matchingIdx = dirs.findIndex((d) => d.id === veh.directionId);
+      if (matchingIdx >= 0 && matchingIdx !== state.directionIdx) {
+        state.directionIdx = matchingIdx;
+      }
+      state.pendingFollowVehicleId = veh.id;
+    } else {
+      state.pendingFollowVehicleId = null;
+      showToast(t(state.lang, 'vehicleNotLiveYet'));
+    }
+    location.hash = `#/line/${encodeURIComponent(feed)}/${encodeURIComponent(routeId)}/map`;
+  },
   onDayType: (day) => {
     if (state.regularDayType === day) return;
     state.regularDayType = day;
@@ -195,6 +329,7 @@ const detailCallbacks = {
   },
   onOpenMap: () => {
     if (!state.detail) return;
+    state.pendingFollowVehicleId = null;
     const { feed, routeId } = state.detail.line;
     location.hash = `#/line/${encodeURIComponent(feed)}/${encodeURIComponent(routeId)}/map`;
   },
@@ -261,6 +396,9 @@ async function openLineDetail(feed, routeId, showMapAfter = false) {
       state.selectedStopId = firstDir?.stops?.[0]?.stopId || null;
       renderDetail();
       loadBothSchedules();
+      if (!showMapAfter) {
+        selectNearestStop({ silent: true });
+      }
     } catch {
       detailShell.innerHTML = `<div class="empty-card card">${escapeHtml(t(state.lang, 'loadError'))}</div>`;
       return;
@@ -292,7 +430,7 @@ async function loadIncoming(silent = false) {
 
   if (!silent || !state.incomingSchedule) {
     state.incomingLoading = true;
-    updateIncomingCard(detailShell, state);
+    updateIncomingCard(detailShell, state, detailCallbacks);
   }
   try {
     const sched = await fetchStopSchedule(state.detail.line.feed, state.detail.line.routeId, reqDir, reqStop, 'today');
@@ -304,7 +442,7 @@ async function loadIncoming(silent = false) {
   } finally {
     if (state.selectedKey === reqKey && state.selectedStopId === reqStop && (activeDirection()?.id ?? 0) === reqDir) {
       state.incomingLoading = false;
-      updateIncomingCard(detailShell, state);
+      updateIncomingCard(detailShell, state, detailCallbacks);
     }
   }
 }
@@ -361,12 +499,26 @@ async function openMapOverlay() {
           loadBothSchedules();
         }
       },
+      onFollowChange: (veh) => updateFollowBar(veh),
     });
   } else {
     lineMap.resize();
   }
 
-  pushStateToMap(true);
+  const pendingFollow = state.pendingFollowVehicleId;
+  state.pendingFollowVehicleId = null;
+  pushStateToMap(!pendingFollow);
+  if (pendingFollow) {
+    if (lineMap.ready) {
+      lineMap.followVehicle(pendingFollow, true);
+    } else {
+      lineMap.map.once('load', () => {
+        if (state.view === 'map') {
+          lineMap.followVehicle(pendingFollow, true);
+        }
+      });
+    }
+  }
 }
 
 function pushStateToMap(shouldFit = true) {
@@ -515,7 +667,14 @@ document.getElementById('btn-back-detail').addEventListener('click', () => {
   }
 });
 
-document.getElementById('btn-fit-route').addEventListener('click', () => lineMap && lineMap.fitRoute());
+document.getElementById('btn-fit-route').addEventListener('click', () => {
+  if (!lineMap) return;
+  lineMap.stopFollowing();
+  lineMap.fitRoute();
+});
+document.getElementById('btn-stop-follow').addEventListener('click', () => {
+  if (lineMap) lineMap.stopFollowing();
+});
 document.getElementById('btn-zoom-in').addEventListener('click', () => lineMap && lineMap.zoomIn());
 document.getElementById('btn-zoom-out').addEventListener('click', () => lineMap && lineMap.zoomOut());
 
@@ -558,7 +717,10 @@ document.getElementById('btn-lang').addEventListener('click', () => {
     updateAlertsCard(detailShell, state.detail.alerts || [], state.lang);
     renderDetail();
   }
-  if (state.view === 'map') syncMapOverlayUI();
+  if (state.view === 'map') {
+    syncMapOverlayUI();
+    updateFollowBar(state.followedVehicle);
+  }
 });
 
 // PWA install prompt

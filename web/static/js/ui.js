@@ -6,6 +6,8 @@ const MAP_SVG = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" str
 const CHEV_DOWN_SVG = '<svg class="select-chevron" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
 const CHEV_LEFT_SVG = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
 const CHEV_RIGHT_SVG = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
+const LOCATE_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>';
+const PIN_ARROW_SVG = '<svg class="incoming-track-icon" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
 
 export function badgeClass(line) {
   if (line.isNight) return 'night';
@@ -165,6 +167,10 @@ export function renderLineDetailShell(container, state, callbacks) {
                 <span class="open-map-count" data-map-dir-count>${dirVehicleCount}</span>
               </button>
             </div>
+            <button class="nearest-stop-btn" type="button" id="btn-nearest-stop">
+              ${LOCATE_SVG}
+              <span>${escapeHtml(t(lang, 'nearestStopBtn'))}</span>
+            </button>
           </div>
         </div>
       </article>
@@ -202,9 +208,13 @@ export function renderLineDetailShell(container, state, callbacks) {
   if (mapBtn) {
     mapBtn.addEventListener('click', () => callbacks.onOpenMap());
   }
+  const nearestBtn = container.querySelector('#btn-nearest-stop');
+  if (nearestBtn) {
+    nearestBtn.addEventListener('click', () => callbacks.onNearestStop());
+  }
 
   updateAlertsCard(container, detail.alerts || [], lang);
-  updateIncomingCard(container, state);
+  updateIncomingCard(container, state, callbacks);
   updateRegularScheduleCard(container, state, callbacks);
 }
 
@@ -232,12 +242,20 @@ export function updateAlertsCard(container, alerts, lang) {
   `;
 }
 
-export function updateIncomingCard(container, state) {
+export function updateIncomingCard(container, state, callbacks) {
   const slot = container.querySelector('#card-incoming-slot');
   if (!slot || !state.detail) return;
-  const { detail, incomingSchedule, incomingLoading, incomingUpdatedAt, lang } = state;
+  const { detail, incomingSchedule, incomingLoading, incomingUpdatedAt, vehicles, lang } = state;
+  const { feed, routeId } = detail.line;
   const titleKey = detail.line.mode === 'tram' ? 'incomingTrams' : 'incomingBuses';
   const modeIcon = detail.line.mode === 'tram' ? TRAM_SVG : BUS_SVG;
+
+  const liveTrips = new Set();
+  for (const v of vehicles || []) {
+    if (v.feed === feed && v.routeId === routeId && v.tripId) {
+      liveTrips.add(v.tripId);
+    }
+  }
 
   let bodyHTML;
   if (incomingLoading && !incomingSchedule) {
@@ -250,6 +268,7 @@ export function updateIncomingCard(container, state) {
       bodyHTML = `<div class="empty-inline">${escapeHtml(t(lang, 'noDepartures'))}</div>`;
     } else {
       bodyHTML = list.map((d, idx) => {
+        const hasVeh = d.tripId && liveTrips.has(d.tripId);
         const delayMin = typeof d.delaySec === 'number' ? Math.round(d.delaySec / 60) : null;
         let badge;
         if (d.isLive && delayMin !== null) {
@@ -262,14 +281,17 @@ export function updateIncomingCard(container, state) {
         const displayTime = d.liveTime || d.scheduledTime;
         const showOrig = d.isLive && d.liveTime && d.liveTime !== d.scheduledTime;
         return `
-          <div class="incoming-row ${idx === 0 ? 'next-up' : ''}">
+          <button class="incoming-row ${idx === 0 ? 'next-up' : ''} ${hasVeh ? 'has-live-vehicle' : ''}" type="button" data-trip-id="${escapeHtml(d.tripId || '')}" title="${escapeHtml(t(lang, 'trackOnMap'))}">
             <div class="incoming-left">
               <span class="incoming-min">${escapeHtml(t(lang, 'inMin', d.minutesUntil))}</span>
               <span class="incoming-time">${escapeHtml(displayTime)}</span>
               ${showOrig ? `<span class="incoming-sched-note">${escapeHtml(d.scheduledTime)}</span>` : ''}
             </div>
-            ${badge}
-          </div>
+            <div class="incoming-right">
+              ${badge}
+              ${PIN_ARROW_SVG}
+            </div>
+          </button>
         `;
       }).join('');
     }
@@ -284,6 +306,12 @@ export function updateIncomingCard(container, state) {
       ${bodyHTML}
     </div>
   `;
+
+  if (callbacks && callbacks.onSelectIncoming) {
+    slot.querySelectorAll('[data-trip-id]').forEach((btn) => {
+      btn.addEventListener('click', () => callbacks.onSelectIncoming(btn.dataset.tripId));
+    });
+  }
 }
 
 export function updateRegularScheduleCard(container, state, callbacks) {
