@@ -582,8 +582,11 @@ export class LineMap {
       (b, c) => b.extend(c),
       new maplibregl.LngLatBounds(coords[0], coords[0])
     );
+    const isMobile = window.innerWidth <= 640;
     this.map.fitBounds(bounds, {
-      padding: { top: 120, right: 64, bottom: 72, left: 48 },
+      padding: isMobile
+        ? { top: 128, right: 60, bottom: 92, left: 24 }
+        : { top: 120, right: 64, bottom: 72, left: 48 },
       maxZoom: 15,
       duration: 500,
     });

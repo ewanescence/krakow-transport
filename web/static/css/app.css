@@ -1035,9 +1035,11 @@ body.map-open {
 
 .map-topbar {
   position: fixed;
-  top: 14px;
-  left: 14px;
-  right: 14px;
+  top: max(12px, env(safe-area-inset-top));
+  left: 12px;
+  right: 12px;
+  max-width: 960px;
+  margin: 0 auto;
   z-index: 42;
   display: flex;
   flex-direction: column;
@@ -1048,8 +1050,9 @@ body.map-open {
 .map-topbar-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
+  width: 100%;
 }
 
 .map-pill-btn {
@@ -1255,10 +1258,11 @@ body.map-open {
   left: 50%;
   transform: translateX(-50%);
   z-index: 43;
-  max-width: calc(100vw - 96px);
+  max-width: min(460px, calc(100vw - 140px));
   padding: 6px 8px 6px 6px;
   display: inline-flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
   border: 1.5px solid var(--tram);
   border-radius: 999px;
@@ -1276,9 +1280,14 @@ body.map-open {
   font-size: 13px;
   font-weight: 600;
   min-width: 0;
-  white-space: nowrap;
+  flex: 1;
+}
+
+.map-follow-info > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .map-follow-info .line-badge {
@@ -1315,7 +1324,7 @@ body.map-open {
   left: 50%;
   transform: translateX(-50%);
   z-index: 42;
-  max-width: calc(100vw - 32px);
+  max-width: min(460px, calc(100vw - 140px));
   padding: 9px 15px;
   border: 1px solid var(--border);
   border-radius: 999px;
@@ -1473,7 +1482,7 @@ body.map-open {
   pointer-events: none;
 }
 
-@media (max-width: 600px) {
+@media (max-width: 640px) {
   .topbar-inner {
     padding: 10px 12px;
   }
@@ -1486,8 +1495,101 @@ body.map-open {
   .open-map-btn {
     width: 100%;
   }
+
+  /* Clean two-row full-width mobile map header */
+  .map-topbar {
+    top: max(10px, env(safe-area-inset-top));
+    left: 10px;
+    right: 10px;
+    gap: 6px;
+  }
+
+  .map-topbar-row {
+    gap: 6px;
+  }
+
+  .map-pill-btn {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  .map-pill-btn span {
+    display: none;
+  }
+
+  .map-line-meta {
+    flex: 1;
+    min-width: 0;
+    height: 40px;
+    justify-content: space-between;
+    padding: 4px 9px 4px 5px;
+    gap: 6px;
+  }
+
+  #map-line-meta {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    gap: 6px;
+  }
+
+  #map-line-meta > span:not(.line-badge) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .map-header-actions {
+    margin-left: 0;
+    height: 40px;
+    padding: 2px;
+    flex-shrink: 0;
+  }
+
+  .map-header-actions .icon-btn,
+  .map-header-actions .pill-btn {
+    height: 34px;
+    min-width: 32px;
+    padding: 0 7px;
+  }
+
+  .map-dir-switch {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    padding: 4px;
+  }
+
+  .map-dir-btn {
+    width: 100%;
+    text-align: center;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    padding: 7px 8px;
+    font-size: 12px;
+  }
+
+  .map-vehicles-panel {
+    width: 100%;
+  }
+
+  /* Prevent bottom follow pill / empty hint from overlapping right map controls */
   .map-controls {
-    bottom: 28px;
-    right: 12px;
+    right: 10px;
+    bottom: max(36px, calc(env(safe-area-inset-bottom) + 26px));
+  }
+
+  .map-follow-bar,
+  .map-empty-hint {
+    left: 10px;
+    right: 62px;
+    transform: none;
+    max-width: none;
+    bottom: max(36px, calc(env(safe-area-inset-bottom) + 26px));
   }
 }
