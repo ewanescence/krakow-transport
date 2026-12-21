@@ -1035,11 +1035,9 @@ body.map-open {
 
 .map-topbar {
   position: fixed;
-  top: max(12px, env(safe-area-inset-top));
-  left: 12px;
-  right: 12px;
-  max-width: 960px;
-  margin: 0 auto;
+  top: max(14px, env(safe-area-inset-top));
+  left: 14px;
+  right: 14px;
   z-index: 42;
   display: flex;
   flex-direction: column;
