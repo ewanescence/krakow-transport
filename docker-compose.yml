@@ -4,13 +4,13 @@ services:
     container_name: krakow-transport
     restart: unless-stopped
     environment:
-      PORT: "8080"
+      PORT: ${PORT:-8080}
       DB_PATH: /data/krakow.db
       TMPDIR: /data
-      ZTP_BASE_URL: https://gtfs.ztp.krakow.pl
-      RT_POLL_INTERVAL: 15s
-      GTFS_SYNC_INTERVAL: 6h
-      VEHICLE_TTL: 90s
+      ZTP_BASE_URL: ${ZTP_BASE_URL:-https://gtfs.ztp.krakow.pl}
+      RT_POLL_INTERVAL: ${RT_POLL_INTERVAL:-15s}
+      GTFS_SYNC_INTERVAL: ${GTFS_SYNC_INTERVAL:-6h}
+      VEHICLE_TTL: ${VEHICLE_TTL:-90s}
     volumes:
       - gtfs-data:/data
     networks:
