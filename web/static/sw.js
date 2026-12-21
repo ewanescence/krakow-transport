@@ -1,0 +1,69 @@
+const CACHE_NAME = 'krakow-live-v1';
+const APP_SHELL = [
+  '/',
+  '/index.html',
+  '/manifest.webmanifest',
+  '/css/app.css',
+  '/js/app.js',
+  '/js/api.js',
+  '/js/i18n.js',
+  '/js/map.js',
+  '/js/ui.js',
+  '/icons/icon.svg',
+  '/icons/icon-192.png',
+  '/icons/icon-512.png',
+  '/vendor/maplibre/maplibre-gl.js',
+  '/vendor/maplibre/maplibre-gl.css',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)).then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+  // Only handle same-origin app shell; let API, SSE, and external vector tiles hit the network.
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/') || url.pathname === '/healthz') return;
+
+  // Cache-first for immutable vendored assets.
+  if (url.pathname.startsWith('/vendor/')) {
+    event.respondWith(
+      caches.match(request).then((cached) => cached || fetch(request).then((resp) => {
+        if (resp.ok) {
+          const copy = resp.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return resp;
+      }))
+    );
+    return;
+  }
+
+  // Stale-while-revalidate for app shell assets.
+  event.respondWith(
+    caches.match(request).then((cached) => {
+      const fetchPromise = fetch(request).then((resp) => {
+        if (resp.ok) {
+          const copy = resp.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return resp;
+      }).catch(() => cached || (request.mode === 'navigate' ? caches.match('/index.html') : undefined));
+      return cached || fetchPromise;
+    })
+  );
+});
