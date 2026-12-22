@@ -49,6 +49,7 @@ func NewServer(store db.Store, rt *realtime.Service, staticFS fs.FS, logger *slo
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	mux.HandleFunc("GET /api/lines", s.handleLines)
+	mux.HandleFunc("GET /api/network", s.handleNetwork)
 	mux.HandleFunc("GET /api/lines/{feed}/{routeId}", s.handleLineDetail)
 	mux.HandleFunc("GET /api/lines/{feed}/{routeId}/schedule", s.handleSchedule)
 	mux.HandleFunc("GET /api/vehicles", s.handleVehicles)
@@ -99,6 +100,17 @@ func (s *Server) handleLines(w http.ResponseWriter, r *http.Request) {
 		lines[i].HasAlerts = alertSet[key]
 	}
 	w.Header().Set("Cache-Control", "no-cache")
+	writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
+}
+
+func (s *Server) handleNetwork(w http.ResponseWriter, r *http.Request) {
+	lines, err := s.store.GetNetworkMap(r.Context())
+	if err != nil {
+		s.logger.Error("network map failed", "err", err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load network map"})
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=300")
 	writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
 }
 

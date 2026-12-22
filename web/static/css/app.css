@@ -375,6 +375,33 @@ select,
 /* Page 1: Home Directory */
 .home-intro {
   margin-bottom: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.network-map-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1.5px solid var(--tram);
+  border-radius: var(--radius);
+  background: var(--tram);
+  color: var(--tram-fg);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.network-map-btn:hover {
+  background: var(--tram-hover);
 }
 
 .page-title {
@@ -602,6 +629,17 @@ select,
   font-size: 14.5px;
   font-weight: 600;
   line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.terminal-match {
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--tram);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1607,6 +1645,59 @@ select,
 .popup-row strong {
   color: var(--ink);
   text-align: right;
+}
+
+.net-popup-list {
+  display: flex;
+  flex-direction: column;
+  margin: -4px -6px;
+}
+
+.net-popup-item {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 8px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.net-popup-item:last-child {
+  border-bottom: none;
+}
+
+.net-popup-item:hover {
+  background: var(--surface-muted);
+}
+
+.net-popup-item .line-badge {
+  min-width: 40px;
+  height: 28px;
+  font-size: 13.5px;
+}
+
+.net-popup-terminals {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.net-popup-term {
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .maplibregl-ctrl-attrib {

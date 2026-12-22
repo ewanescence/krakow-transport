@@ -12,13 +12,25 @@ export function badgeClass(line) {
   return line.mode === 'tram' ? 'tram' : 'bus';
 }
 
-function searchScore(line, q) {
-  const num = line.shortName.toLowerCase();
-  if (num === q) return 0;
-  if (num.startsWith(q)) return 1;
-  if (num.includes(q)) return 2;
-  if ((line.endpoints || []).some((ep) => ep.toLowerCase().includes(q))) return 3;
-  return 99;
+export function normalizeText(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/ł/g, 'l')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+function matchLine(line, qNorm) {
+  const num = normalizeText(line.shortName);
+  if (num === qNorm) return { score: 0, matchedStop: '' };
+  if (num.startsWith(qNorm)) return { score: 1, matchedStop: '' };
+  if (num.includes(qNorm)) return { score: 2, matchedStop: '' };
+  if ((line.endpoints || []).some((ep) => normalizeText(ep).includes(qNorm))) {
+    return { score: 3, matchedStop: '' };
+  }
+  const hitStop = (line.stopNames || []).find((sn) => normalizeText(sn).includes(qNorm));
+  if (hitStop) return { score: 4, matchedStop: hitStop };
+  return { score: 99, matchedStop: '' };
 }
 
 function lineAriaLabel(line, lang) {
@@ -37,18 +49,20 @@ function renderPlateTile(line, lang) {
   return `<button class="${classes.join(' ')}" type="button" data-line-key="${escapeHtml(key)}" aria-label="${escapeHtml(lineAriaLabel(line, lang))}">${escapeHtml(line.shortName)}</button>`;
 }
 
-function renderSearchRow(line, lang) {
+function renderSearchRow(line, lang, matchedStop = '') {
   const key = `${line.feed}:${line.routeId}`;
   const cls = badgeClass(line);
   const terminals = (line.endpoints && line.endpoints.length > 0)
     ? line.endpoints.slice(0, 2)
     : [t(lang, line.mode)];
+  const matchAttr = matchedStop ? ` data-match-stop="${escapeHtml(matchedStop)}"` : '';
 
   return `
-    <button class="line-row" type="button" data-line-key="${escapeHtml(key)}" aria-label="${escapeHtml(lineAriaLabel(line, lang))}">
+    <button class="line-row" type="button" data-line-key="${escapeHtml(key)}"${matchAttr} aria-label="${escapeHtml(lineAriaLabel(line, lang))}">
       <span class="line-badge ${cls}" aria-hidden="true">${escapeHtml(line.shortName)}</span>
       <span class="line-row-terminals">
         ${terminals.map((name) => `<span class="terminal-line">${escapeHtml(name)}</span>`).join('')}
+        ${matchedStop ? `<span class="terminal-match">${escapeHtml(t(lang, 'viaStop', matchedStop))}</span>` : ''}
       </span>
       ${line.hasAlerts ? `<span class="line-row-right">${ALERT_SVG}<span class="sr-only">${escapeHtml(t(lang, 'alertActiveSr'))}</span></span>` : ''}
     </button>
@@ -61,31 +75,42 @@ export function renderHomeLines(container, lines, { lang, filter, query, onSelec
     return;
   }
 
-  const q = (query || '').trim().toLowerCase();
-  let filtered = lines.filter((line) => {
-    if (filter === 'tram' && line.mode !== 'tram') return false;
-    if (filter === 'bus' && line.mode !== 'bus') return false;
-    if (!q) return true;
-    return searchScore(line, q) < 99;
-  });
+  const qNorm = normalizeText((query || '').trim());
+  let filtered = [];
+  if (qNorm) {
+    for (const line of lines) {
+      if (filter === 'tram' && line.mode !== 'tram') continue;
+      if (filter === 'bus' && line.mode !== 'bus') continue;
+      const m = matchLine(line, qNorm);
+      if (m.score < 99) {
+        filtered.push({ line, score: m.score, matchedStop: m.matchedStop });
+      }
+    }
+  } else {
+    filtered = lines
+      .filter((line) => {
+        if (filter === 'tram' && line.mode !== 'tram') return false;
+        if (filter === 'bus' && line.mode !== 'bus') return false;
+        return true;
+      })
+      .map((line) => ({ line, score: 0, matchedStop: '' }));
+  }
 
   if (filtered.length === 0) {
     container.innerHTML = `<p class="empty-block">${escapeHtml(t(lang, 'noLinesFound'))}</p>`;
     return;
   }
 
-  if (q) {
-    filtered = filtered.slice().sort((a, b) => {
-      const sa = searchScore(a, q);
-      const sb = searchScore(b, q);
-      if (sa !== sb) return sa - sb;
-      if (a.mode !== b.mode) return a.mode === 'tram' ? -1 : 1;
+  if (qNorm) {
+    filtered.sort((a, b) => {
+      if (a.score !== b.score) return a.score - b.score;
+      if (a.line.mode !== b.line.mode) return a.line.mode === 'tram' ? -1 : 1;
       return 0;
     });
-    container.innerHTML = `<div class="search-rows">${filtered.map((l) => renderSearchRow(l, lang)).join('')}</div>`;
+    container.innerHTML = `<div class="search-rows">${filtered.map(({ line, matchedStop }) => renderSearchRow(line, lang, matchedStop)).join('')}</div>`;
   } else if (filter === 'all') {
-    const trams = filtered.filter((l) => l.mode === 'tram');
-    const buses = filtered.filter((l) => l.mode === 'bus');
+    const trams = filtered.filter((x) => x.line.mode === 'tram').map((x) => x.line);
+    const buses = filtered.filter((x) => x.line.mode === 'bus').map((x) => x.line);
     const sections = [];
     if (trams.length) {
       sections.push(`<section class="lines-section" aria-labelledby="sec-trams"><h2 id="sec-trams" class="section-heading">${escapeHtml(t(lang, 'sectionTrams'))}</h2><div class="plate-matrix">${trams.map((l) => renderPlateTile(l, lang)).join('')}</div></section>`);
@@ -96,13 +121,13 @@ export function renderHomeLines(container, lines, { lang, filter, query, onSelec
     container.innerHTML = sections.join('');
   } else {
     const headingKey = filter === 'tram' ? 'sectionTrams' : 'sectionBuses';
-    container.innerHTML = `<section class="lines-section" aria-labelledby="sec-filtered"><h2 id="sec-filtered" class="section-heading">${escapeHtml(t(lang, headingKey))}</h2><div class="plate-matrix">${filtered.map((l) => renderPlateTile(l, lang)).join('')}</div></section>`;
+    container.innerHTML = `<section class="lines-section" aria-labelledby="sec-filtered"><h2 id="sec-filtered" class="section-heading">${escapeHtml(t(lang, headingKey))}</h2><div class="plate-matrix">${filtered.map(({ line }) => renderPlateTile(line, lang)).join('')}</div></section>`;
   }
 
   container.querySelectorAll('[data-line-key]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const [feed, ...rest] = btn.dataset.lineKey.split(':');
-      onSelect(feed, rest.join(':'));
+      onSelect(feed, rest.join(':'), btn.dataset.matchStop || null);
     });
   });
 }

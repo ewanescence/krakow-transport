@@ -17,6 +17,7 @@ type Store interface {
 	ListFeedMeta(ctx context.Context) ([]FeedMeta, error)
 	ReplaceFeed(ctx context.Context, feed string, meta FeedMeta, populate func(w FeedWriter) error) error
 	ListLines(ctx context.Context) ([]LineSummary, error)
+	GetNetworkMap(ctx context.Context) ([]NetworkLine, error)
 	GetLineDetail(ctx context.Context, feed, routeID string, now time.Time) (LineDetail, error)
 	GetStopSchedule(ctx context.Context, feed, routeID string, directionID int, stopID, dayType string, now time.Time) (StopSchedule, error)
 	BuildRealtimeLookup(ctx context.Context) (*RealtimeLookup, error)
@@ -130,8 +131,19 @@ type LineSummary struct {
 	Operator       string   `json:"operator"`
 	Color          string   `json:"color,omitempty"`
 	Endpoints      []string `json:"endpoints"`
+	StopNames      []string `json:"stopNames,omitempty"`
 	ActiveVehicles int      `json:"activeVehicles"`
 	HasAlerts      bool     `json:"hasAlerts"`
+}
+
+// NetworkLine is a simplified route polyline for the citywide transit network map.
+type NetworkLine struct {
+	Feed        string       `json:"feed"`
+	RouteID     string       `json:"routeId"`
+	ShortName   string       `json:"shortName"`
+	Mode        string       `json:"mode"`
+	Endpoints   []string     `json:"endpoints"`
+	Coordinates [][2]float64 `json:"coordinates"`
 }
 
 // LineDetail provides full static route geometry, directions, and stops for one line.

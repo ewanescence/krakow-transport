@@ -10,6 +10,10 @@ export function fetchLines() {
   return fetchJSON('/api/lines');
 }
 
+export function fetchNetworkMap() {
+  return fetchJSON('/api/network');
+}
+
 export function fetchLineDetail(feed, routeId) {
   return fetchJSON(`/api/lines/${encodeURIComponent(feed)}/${encodeURIComponent(routeId)}`);
 }

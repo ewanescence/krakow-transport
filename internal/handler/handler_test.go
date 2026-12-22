@@ -68,6 +68,22 @@ func TestAPIEndpoints(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &linesResp); err != nil || len(linesResp.Lines) != 1 {
 		t.Fatalf("unexpected lines payload: %v %s", err, rec.Body.String())
 	}
+	if len(linesResp.Lines[0].StopNames) != 2 {
+		t.Fatalf("expected 2 stopNames on line 50, got %+v", linesResp.Lines[0].StopNames)
+	}
+
+	// /api/network
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/network", nil))
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "public, max-age=300" {
+		t.Fatalf("unexpected /api/network: %d %q %s", rec.Code, rec.Header().Get("Cache-Control"), rec.Body.String())
+	}
+	var netResp struct {
+		Lines []db.NetworkLine `json:"lines"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &netResp); err != nil || len(netResp.Lines) != 1 || netResp.Lines[0].ShortName != "50" || len(netResp.Lines[0].Coordinates) < 2 {
+		t.Fatalf("unexpected network payload: %v %s", err, rec.Body.String())
+	}
 
 	// /api/lines/T/r50
 	rec = httptest.NewRecorder()

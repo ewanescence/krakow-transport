@@ -130,4 +130,81 @@ func TestPostMidnightAndDayTypeSchedule(t *testing.T) {
 	if len(sunSched.Timetable) != 1 || sunSched.Timetable[0].Hour != 1 || sunSched.Timetable[0].Entries[0].Minute != "10" {
 		t.Fatalf("unexpected sunday timetable: %+v", sunSched.Timetable)
 	}
+
+	// Verify ListLines populates stop names for stop-based search.
+	lines, err := s.ListLines(ctx)
+	if err != nil {
+		t.Fatalf("ListLines failed: %v", err)
+	}
+	if len(lines) != 1 || len(lines[0].StopNames) != 2 || lines[0].StopNames[0] != "Dworzec Główny" || lines[0].StopNames[1] != "Teatr Bagatela" {
+		t.Fatalf("expected stop names on LineSummary, got %+v", lines)
+	}
+}
+
+func TestGetNetworkMapAndCacheInvalidation(t *testing.T) {
+	ctx := context.Background()
+	s := openTestStore(t)
+
+	err := s.ReplaceFeed(ctx, "T", FeedMeta{}, func(w FeedWriter) error {
+		_ = w.InsertRoute(RouteRecord{Feed: "T", RouteID: "r3", ShortName: "3", RouteType: 0, Mode: "tram", Operator: "MPK Kraków"})
+		_ = w.InsertTrip(TripRecord{Feed: "T", TripID: "t3", RouteID: "r3", ServiceID: "svc", DirectionID: 0, Headsign: "Krowodrza Górka P+R", ShapeID: "sh3"})
+		// Collinear middle points should be simplified away by Douglas-Peucker.
+		_ = w.InsertShape(ShapeRecord{Feed: "T", ShapeID: "sh3", Seq: 1, Lat: 50.000000, Lon: 19.900000})
+		_ = w.InsertShape(ShapeRecord{Feed: "T", ShapeID: "sh3", Seq: 2, Lat: 50.010000, Lon: 19.910000})
+		_ = w.InsertShape(ShapeRecord{Feed: "T", ShapeID: "sh3", Seq: 3, Lat: 50.020000, Lon: 19.920000})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ReplaceFeed T failed: %v", err)
+	}
+
+	err = s.ReplaceFeed(ctx, "A", FeedMeta{}, func(w FeedWriter) error {
+		// No shape_id -> fallback to ordered stop coordinates.
+		_ = w.InsertRoute(RouteRecord{Feed: "A", RouteID: "r139", ShortName: "139", RouteType: 3, Mode: "bus", Operator: "MPK Kraków"})
+		_ = w.InsertStop(StopRecord{Feed: "A", StopID: "s1", Name: "Kombinat", Lat: 50.075, Lon: 20.055})
+		_ = w.InsertStop(StopRecord{Feed: "A", StopID: "s2", Name: "Mydlniki", Lat: 50.085, Lon: 19.865})
+		_ = w.InsertTrip(TripRecord{Feed: "A", TripID: "t139", RouteID: "r139", ServiceID: "svc", DirectionID: 0, Headsign: "Mydlniki"})
+		_ = w.InsertStopTime(StopTimeRecord{Feed: "A", TripID: "t139", StopSeq: 1, StopID: "s1", ArrivalSec: 3600, DepartureSec: 3600})
+		_ = w.InsertStopTime(StopTimeRecord{Feed: "A", TripID: "t139", StopSeq: 2, StopID: "s2", ArrivalSec: 4200, DepartureSec: 4200})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ReplaceFeed A failed: %v", err)
+	}
+
+	net, err := s.GetNetworkMap(ctx)
+	if err != nil {
+		t.Fatalf("GetNetworkMap failed: %v", err)
+	}
+	if len(net) != 2 {
+		t.Fatalf("expected 2 network lines, got %d", len(net))
+	}
+	if net[0].ShortName != "3" || len(net[0].Coordinates) != 2 {
+		t.Fatalf("expected simplified 2-point tram 3 polyline, got %+v", net[0])
+	}
+	if net[1].ShortName != "139" || len(net[1].Coordinates) != 2 {
+		t.Fatalf("expected stop-fallback 2-point bus 139 polyline, got %+v", net[1])
+	}
+
+	// Replacing feed T must invalidate both lines and network caches.
+	err = s.ReplaceFeed(ctx, "T", FeedMeta{}, func(w FeedWriter) error {
+		_ = w.InsertRoute(RouteRecord{Feed: "T", RouteID: "r50", ShortName: "50", RouteType: 0, Mode: "tram", Operator: "MPK Kraków"})
+		_ = w.InsertStop(StopRecord{Feed: "T", StopID: "s10", Name: "Kurdwanów P+R", Lat: 50.008, Lon: 19.953})
+		_ = w.InsertStop(StopRecord{Feed: "T", StopID: "s11", Name: "Górka Narodowa P+R", Lat: 50.100, Lon: 19.955})
+		_ = w.InsertTrip(TripRecord{Feed: "T", TripID: "t50", RouteID: "r50", ServiceID: "svc", DirectionID: 0, Headsign: "Górka Narodowa P+R"})
+		_ = w.InsertStopTime(StopTimeRecord{Feed: "T", TripID: "t50", StopSeq: 1, StopID: "s10", ArrivalSec: 3600, DepartureSec: 3600})
+		_ = w.InsertStopTime(StopTimeRecord{Feed: "T", TripID: "t50", StopSeq: 2, StopID: "s11", ArrivalSec: 4200, DepartureSec: 4200})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ReplaceFeed T v2 failed: %v", err)
+	}
+	net2, err := s.GetNetworkMap(ctx)
+	if err != nil || len(net2) != 2 || net2[0].ShortName != "50" {
+		t.Fatalf("expected invalidated network cache with line 50, got err=%v %+v", err, net2)
+	}
+	lines2, err := s.ListLines(ctx)
+	if err != nil || len(lines2) != 2 || lines2[0].ShortName != "50" {
+		t.Fatalf("expected invalidated lines cache with line 50, got err=%v %+v", err, lines2)
+	}
 }

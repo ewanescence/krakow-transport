@@ -1,8 +1,9 @@
-import { fetchLineDetail, fetchLines, fetchStopSchedule, fetchVehicles, VehicleStream } from './api.js';
+import { fetchLineDetail, fetchLines, fetchNetworkMap, fetchStopSchedule, fetchVehicles, VehicleStream } from './api.js';
 import { applyStaticI18n, escapeHtml, detectLang, setLang, t } from './i18n.js';
 import { ensureMapLibre, LineMap } from './map.js';
 import {
   badgeClass,
+  normalizeText,
   renderHomeLines,
   renderLineDetailShell,
   showToast,
@@ -23,6 +24,10 @@ const state = {
   lang: detectLang(),
   theme: detectTheme(),
   view: 'home', // 'home' | 'detail' | 'map'
+  mapMode: 'line', // 'line' | 'network'
+  networkLines: null,
+  networkFilter: 'all',
+  pendingStopName: null,
   filter: 'all',
   query: '',
   lines: [],
@@ -116,8 +121,12 @@ function toggleLanguage() {
     renderDetail();
   }
   if (state.view === 'map') {
-    syncMapOverlayUI();
-    updateFollowBar(state.followedVehicle);
+    if (state.mapMode === 'network') {
+      syncNetworkMapOverlayUI();
+    } else {
+      syncMapOverlayUI();
+      updateFollowBar(state.followedVehicle);
+    }
   }
 }
 
@@ -365,6 +374,9 @@ function setView(view) {
     if (prevView === 'map' && view === 'detail') {
       const openBtn = detailShell.querySelector('#btn-open-map');
       if (openBtn) openBtn.focus({ preventScroll: true });
+    } else if (prevView === 'map' && view === 'home') {
+      const netBtn = document.getElementById('btn-network-map');
+      if (netBtn) netBtn.focus({ preventScroll: true });
     } else if (prevView !== view && mainContent) {
       mainContent.focus({ preventScroll: true });
     }
@@ -400,7 +412,10 @@ function updateLiveCountsUI() {
       lang: state.lang,
       filter: state.filter,
       query: state.query,
-      onSelect: (feed, routeId) => navigateToLine(feed, routeId),
+      onSelect: (feed, routeId, matchedStop) => {
+        state.pendingStopName = matchedStop || null;
+        navigateToLine(feed, routeId);
+      },
     });
   }
 
@@ -417,7 +432,7 @@ function updateLiveCountsUI() {
     }
   }
 
-  if (state.view === 'map') {
+  if (state.view === 'map' && state.mapMode === 'line') {
     syncMapOverlayUI();
     if (lineMap) lineMap.updateVehicles(state.vehicles);
   }
@@ -519,9 +534,23 @@ function navigateToLine(feed, routeId) {
   location.hash = `#/line/${encodeURIComponent(feed)}/${encodeURIComponent(routeId)}`;
 }
 
+function findMatchingStop(detail, stopName) {
+  const target = normalizeText(stopName);
+  if (!target || !detail || !detail.directions) return null;
+  for (let i = 0; i < detail.directions.length; i++) {
+    const stops = detail.directions[i].stops || [];
+    const hit = stops.find((s) => normalizeText(s.name) === target)
+      || stops.find((s) => normalizeText(s.name).includes(target));
+    if (hit) return { directionIdx: i, stopId: hit.stopId };
+  }
+  return null;
+}
+
 async function openLineDetail(feed, routeId, showMapAfter = false) {
   const key = `${feed}:${routeId}`;
   const isSameLine = state.selectedKey === key && state.detail;
+  const pendingStop = state.pendingStopName;
+  state.pendingStopName = null;
 
   if (!isSameLine) {
     state.selectedKey = key;
@@ -532,17 +561,24 @@ async function openLineDetail(feed, routeId, showMapAfter = false) {
     state.incomingSchedule = null;
     state.regularSchedule = null;
     state.regularDayType = defaultDayType();
+    if (showMapAfter) state.mapMode = 'line';
     setView(showMapAfter ? 'map' : 'detail');
     detailShell.innerHTML = `<div class="empty-card card">${escapeHtml(t(state.lang, 'loadingLines'))}</div>`;
     try {
       const detail = await fetchLineDetail(feed, routeId);
       if (state.selectedKey !== key) return;
       state.detail = detail;
-      const firstDir = (detail.directions || [])[0];
-      state.selectedStopId = firstDir?.stops?.[0]?.stopId || null;
+      const stopMatch = pendingStop ? findMatchingStop(detail, pendingStop) : null;
+      if (stopMatch) {
+        state.directionIdx = stopMatch.directionIdx;
+        state.selectedStopId = stopMatch.stopId;
+      } else {
+        const firstDir = (detail.directions || [])[0];
+        state.selectedStopId = firstDir?.stops?.[0]?.stopId || null;
+      }
       renderDetail();
       loadBothSchedules();
-      if (!showMapAfter) {
+      if (!showMapAfter && !stopMatch) {
         selectNearestStop({ silent: true });
       }
     } catch {
@@ -550,10 +586,21 @@ async function openLineDetail(feed, routeId, showMapAfter = false) {
       return;
     }
   } else {
+    if (pendingStop) {
+      const stopMatch = findMatchingStop(state.detail, pendingStop);
+      if (stopMatch) {
+        state.directionIdx = stopMatch.directionIdx;
+        state.selectedStopId = stopMatch.stopId;
+        state.incomingSchedule = null;
+        state.regularSchedule = null;
+      }
+    }
+    if (showMapAfter) state.mapMode = 'line';
     setView(showMapAfter ? 'map' : 'detail');
     renderDetail();
     if (state.selectedStopId && !showMapAfter) {
-      loadIncoming(true);
+      if (pendingStop) loadBothSchedules();
+      else loadIncoming(true);
     }
   }
 
@@ -616,9 +663,46 @@ async function loadRegularSchedule() {
   }
 }
 
+async function ensureLineMapInstance() {
+  if (lineMap) {
+    lineMap.resize();
+    return true;
+  }
+  mapLoading.classList.remove('hidden');
+  try {
+    await ensureMapLibre();
+  } catch {
+    mapLoading.classList.add('hidden');
+    showToast(t(state.lang, 'mapLoadError'));
+    return false;
+  }
+  mapLoading.classList.add('hidden');
+  lineMap = new LineMap({
+    container: 'map',
+    theme: state.theme,
+    lang: state.lang,
+    onSelectStop: (stopId) => {
+      if (state.selectedStopId !== stopId) {
+        state.selectedStopId = stopId;
+        state.incomingSchedule = null;
+        state.regularSchedule = null;
+        loadBothSchedules();
+      }
+    },
+    onFollowChange: (veh) => updateFollowBar(veh),
+    onSelectLine: (feed, routeId) => {
+      state.pendingStopName = null;
+      navigateToLine(feed, routeId);
+    },
+  });
+  return true;
+}
+
 // Focused on-demand single-line live map
 async function openMapOverlay() {
   if (!state.detail) return;
+  state.mapMode = 'line';
+  btnMapVehicles.classList.remove('hidden');
   setView('map');
   syncMapOverlayUI();
 
@@ -631,33 +715,7 @@ async function openMapOverlay() {
     }).catch(() => {});
   }
 
-  if (!lineMap) {
-    mapLoading.classList.remove('hidden');
-    try {
-      await ensureMapLibre();
-    } catch {
-      mapLoading.classList.add('hidden');
-      showToast(t(state.lang, 'mapLoadError'));
-      return;
-    }
-    mapLoading.classList.add('hidden');
-    lineMap = new LineMap({
-      container: 'map',
-      theme: state.theme,
-      lang: state.lang,
-      onSelectStop: (stopId) => {
-        if (state.selectedStopId !== stopId) {
-          state.selectedStopId = stopId;
-          state.incomingSchedule = null;
-          state.regularSchedule = null;
-          loadBothSchedules();
-        }
-      },
-      onFollowChange: (veh) => updateFollowBar(veh),
-    });
-  } else {
-    lineMap.resize();
-  }
+  if (!(await ensureLineMapInstance())) return;
 
   const pendingFollow = state.pendingFollowVehicleId;
   state.pendingFollowVehicleId = null;
@@ -667,12 +725,74 @@ async function openMapOverlay() {
       lineMap.followVehicle(pendingFollow, true);
     } else {
       lineMap.map.once('load', () => {
-        if (state.view === 'map') {
+        if (state.view === 'map' && state.mapMode === 'line') {
           lineMap.followVehicle(pendingFollow, true);
         }
       });
     }
   }
+}
+
+// Citywide static network map (all lines drawn, no live vehicle positions)
+async function openNetworkMap() {
+  state.mapMode = 'network';
+  state.pendingFollowVehicleId = null;
+  setView('map');
+  syncNetworkMapOverlayUI();
+
+  if (!state.networkLines) {
+    mapLoading.classList.remove('hidden');
+    try {
+      const data = await fetchNetworkMap();
+      state.networkLines = data.lines || [];
+    } catch {
+      mapLoading.classList.add('hidden');
+      showToast(t(state.lang, 'loadError'));
+      return;
+    }
+    mapLoading.classList.add('hidden');
+  }
+  if (state.view !== 'map' || state.mapMode !== 'network') return;
+
+  if (!(await ensureLineMapInstance())) return;
+  if (state.view !== 'map' || state.mapMode !== 'network') return;
+  lineMap.setNetworkMode(state.networkLines, state.networkFilter, true);
+}
+
+function syncNetworkMapOverlayUI() {
+  mapSrHeading.textContent = t(state.lang, 'networkMapHeading');
+  mapBackLabel.textContent = t(state.lang, 'allLines');
+  btnBackDetail.setAttribute('aria-label', t(state.lang, 'allLines'));
+  btnBackDetail.title = t(state.lang, 'allLines');
+  btnMapVehicles.classList.add('hidden');
+  mapVehiclesPanel.classList.add('hidden');
+  mapFollowBar.classList.add('hidden');
+  mapEmptyHint.classList.add('hidden');
+  const fitBtn = document.getElementById('btn-fit-route');
+  if (fitBtn) {
+    fitBtn.title = t(state.lang, 'fitCity');
+    fitBtn.setAttribute('aria-label', t(state.lang, 'fitCity'));
+  }
+
+  const filters = [
+    ['all', t(state.lang, 'filterAll')],
+    ['tram', t(state.lang, 'filterTrams')],
+    ['bus', t(state.lang, 'filterBuses')],
+  ];
+  mapDirSwitch.setAttribute('aria-label', t(state.lang, 'networkFilterLabel'));
+  mapDirSwitch.classList.remove('hidden');
+  mapDirSwitch.innerHTML = filters.map(([id, label]) => `
+    <button class="map-dir-btn ${state.networkFilter === id ? 'active' : ''}" type="button" data-net-filter="${id}" aria-pressed="${state.networkFilter === id ? 'true' : 'false'}">${escapeHtml(label)}</button>
+  `).join('');
+  mapDirSwitch.querySelectorAll('[data-net-filter]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = btn.dataset.netFilter;
+      if (state.networkFilter === next) return;
+      state.networkFilter = next;
+      syncNetworkMapOverlayUI();
+      if (lineMap) lineMap.setNetworkFilter(next);
+    });
+  });
 }
 
 function pushStateToMap(shouldFit = true) {
@@ -708,6 +828,13 @@ function syncMapOverlayUI() {
   mapBackLabel.textContent = backLabel;
   btnBackDetail.setAttribute('aria-label', `${t(state.lang, 'backToLine')} (${lineName})`);
   btnBackDetail.title = `${t(state.lang, 'backToLine')} (${lineName})`;
+  btnMapVehicles.classList.remove('hidden');
+  mapDirSwitch.setAttribute('aria-label', t(state.lang, 'directionLabel'));
+  const fitBtn = document.getElementById('btn-fit-route');
+  if (fitBtn) {
+    fitBtn.title = t(state.lang, 'centerLine');
+    fitBtn.setAttribute('aria-label', t(state.lang, 'centerLine'));
+  }
   mapLineMeta.innerHTML = `
     <span class="line-badge ${badgeClass(line)}" aria-hidden="true">${escapeHtml(line.shortName)}</span>
     <span>${escapeHtml(t(state.lang, 'activeVehicles', dirCount))}</span>
@@ -753,9 +880,14 @@ function syncMapOverlayUI() {
   }
 }
 
-// Hash routing (#/, #/line/{feed}/{routeId}, #/line/{feed}/{routeId}/map, legacy #line={feed}:{routeId})
+// Hash routing (#/, #/map, #/line/{feed}/{routeId}, #/line/{feed}/{routeId}/map, legacy #line={feed}:{routeId})
 function handleRoute() {
   const hash = window.location.hash || '#/';
+
+  if (hash === '#/map') {
+    openNetworkMap();
+    return;
+  }
 
   let m = /^#\/line\/([TAM])\/([^/]+)\/map$/.exec(hash);
   if (m) {
@@ -837,7 +969,9 @@ modeTabs.forEach((btn, idx) => {
 // Escape closes vehicle switcher first, then exits live map cleanly (RGAA 7.3 / no keyboard trap)
 document.addEventListener('keydown', (ev) => {
   if (ev.key !== 'Escape' || state.view !== 'map') return;
-  if (state.mapVehiclesOpen) {
+  if (state.mapMode === 'network') {
+    location.hash = '#/';
+  } else if (state.mapVehiclesOpen) {
     setMapVehiclesOpen(false);
     btnMapVehicles.focus();
   } else if (state.detail) {
@@ -860,12 +994,18 @@ searchClear.addEventListener('click', () => {
   searchInput.focus();
 });
 
+document.getElementById('btn-network-map').addEventListener('click', () => {
+  location.hash = '#/map';
+});
+
 document.getElementById('btn-back-home').addEventListener('click', () => {
   location.hash = '#/';
 });
 
 document.getElementById('btn-back-detail').addEventListener('click', () => {
-  if (state.detail) {
+  if (state.mapMode === 'network') {
+    location.hash = '#/';
+  } else if (state.detail) {
     const { feed, routeId } = state.detail.line;
     location.hash = `#/line/${encodeURIComponent(feed)}/${encodeURIComponent(routeId)}`;
   } else {
@@ -875,8 +1015,12 @@ document.getElementById('btn-back-detail').addEventListener('click', () => {
 
 document.getElementById('btn-fit-route').addEventListener('click', () => {
   if (!lineMap) return;
-  lineMap.stopFollowing();
-  lineMap.fitRoute();
+  if (state.mapMode === 'network') {
+    lineMap.fitNetwork();
+  } else {
+    lineMap.stopFollowing();
+    lineMap.fitRoute();
+  }
 });
 document.getElementById('btn-stop-follow').addEventListener('click', () => {
   if (lineMap) lineMap.stopFollowing();

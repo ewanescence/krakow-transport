@@ -194,13 +194,18 @@ function approxMeters(lat1, lon1, lat2, lon2) {
   return Math.hypot((lat2 - lat1) * 111320, (lon2 - lon1) * 71500);
 }
 
-// Focused map rendering ONLY one line and one active direction at a time.
+// Focused single-line live map + citywide static network map (no live vehicles in network mode).
 export class LineMap {
-  constructor({ container, theme, lang, onSelectStop, onFollowChange }) {
+  constructor({ container, theme, lang, onSelectStop, onFollowChange, onSelectLine }) {
     this.theme = theme;
     this.lang = lang;
     this.onSelectStop = onSelectStop;
     this.onFollowChange = onFollowChange;
+    this.onSelectLine = onSelectLine;
+
+    this.mode = 'line'; // 'line' | 'network'
+    this.networkLines = [];
+    this.networkFilter = 'all';
 
     this.line = null;
     this.directionId = 0;
@@ -244,8 +249,14 @@ export class LineMap {
   _restoreOverlays() {
     this._setupLayers();
     this.ready = true;
-    this._syncRouteSources();
-    this._renderVehicles(1);
+    if (this.mode === 'network') {
+      this._syncNetworkSources();
+      this._clearLineOverlays();
+    } else {
+      this._clearNetworkSources();
+      this._syncRouteSources();
+      this._renderVehicles(1);
+    }
     this._syncUserSource();
   }
 
@@ -261,10 +272,90 @@ export class LineMap {
       this.map.addImage(name, makePillBadge(fill, border, fg, mode), { pixelRatio: 2 });
     }
 
-    for (const src of ['route-shapes', 'route-stops', 'vehicles', 'user-loc', 'user-acc']) {
+    for (const src of ['network-buses', 'network-trams', 'route-shapes', 'route-stops', 'vehicles', 'user-loc', 'user-acc']) {
       if (!this.map.getSource(src)) {
         this.map.addSource(src, { type: 'geojson', data: emptyFC() });
       }
+    }
+
+    if (!this.map.getLayer('network-buses-line')) {
+      this.map.addLayer({
+        id: 'network-buses-line',
+        type: 'line',
+        source: 'network-buses',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': pal.bus,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.3, 12, 2.2, 14, 3.4],
+          'line-opacity': 0.65,
+        },
+      });
+    }
+    if (!this.map.getLayer('network-trams-casing')) {
+      this.map.addLayer({
+        id: 'network-trams-casing',
+        type: 'line',
+        source: 'network-trams',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': pal.halo,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 3.2, 12, 4.6, 14, 6.4],
+          'line-opacity': 0.85,
+        },
+      });
+    }
+    if (!this.map.getLayer('network-trams-line')) {
+      this.map.addLayer({
+        id: 'network-trams-line',
+        type: 'line',
+        source: 'network-trams',
+        layout: { 'line-cap': 'round', 'line-join': 'round' },
+        paint: {
+          'line-color': pal.tram,
+          'line-width': ['interpolate', ['linear'], ['zoom'], 10, 2.0, 12, 3.0, 14, 4.4],
+          'line-opacity': 0.95,
+        },
+      });
+    }
+    if (!this.map.getLayer('network-buses-labels')) {
+      this.map.addLayer({
+        id: 'network-buses-labels',
+        type: 'symbol',
+        source: 'network-buses',
+        minzoom: 13,
+        layout: {
+          'symbol-placement': 'line',
+          'symbol-spacing': 320,
+          'text-field': ['get', 'shortName'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 10.5,
+        },
+        paint: {
+          'text-color': pal.bus,
+          'text-halo-color': pal.halo,
+          'text-halo-width': 1.8,
+        },
+      });
+    }
+    if (!this.map.getLayer('network-trams-labels')) {
+      this.map.addLayer({
+        id: 'network-trams-labels',
+        type: 'symbol',
+        source: 'network-trams',
+        minzoom: 12,
+        layout: {
+          'symbol-placement': 'line',
+          'symbol-spacing': 260,
+          'text-field': ['get', 'shortName'],
+          'text-font': ['Noto Sans Bold'],
+          'text-size': 11.5,
+        },
+        paint: {
+          'text-color': pal.tram,
+          'text-halo-color': pal.halo,
+          'text-halo-width': 2,
+        },
+      });
     }
 
     if (!this.map.getLayer('route-line-casing')) {
@@ -427,10 +518,93 @@ export class LineMap {
     this.map.on('click', 'route-stop-dots', selectStopFromLayer);
     this.map.on('click', 'route-stop-labels', selectStopFromLayer);
 
-    for (const layer of ['vehicles-icon', 'vehicles-label', 'route-stop-dots', 'route-stop-labels']) {
+    for (const layer of ['vehicles-icon', 'vehicles-label', 'route-stop-dots', 'route-stop-labels', 'network-trams-line', 'network-buses-line']) {
       this.map.on('mouseenter', layer, () => { this.map.getCanvas().style.cursor = 'pointer'; });
       this.map.on('mouseleave', layer, () => { this.map.getCanvas().style.cursor = ''; });
     }
+
+    this.map.on('click', (ev) => {
+      if (this.mode !== 'network') return;
+      const bbox = [
+        [ev.point.x - 6, ev.point.y - 6],
+        [ev.point.x + 6, ev.point.y + 6],
+      ];
+      const layers = ['network-trams-line', 'network-buses-line'].filter((id) => this.map.getLayer(id));
+      if (layers.length === 0) return;
+      const hits = this.map.queryRenderedFeatures(bbox, { layers });
+      if (!hits.length) return;
+
+      const seen = new Set();
+      const lines = [];
+      for (const f of hits) {
+        const p = f.properties || {};
+        const key = `${p.feed}:${p.routeId}`;
+        if (!p.routeId || seen.has(key)) continue;
+        seen.add(key);
+        let endpoints = [];
+        try {
+          endpoints = typeof p.endpoints === 'string' ? JSON.parse(p.endpoints) : (p.endpoints || []);
+        } catch {
+          endpoints = [];
+        }
+        lines.push({
+          feed: p.feed,
+          routeId: p.routeId,
+          shortName: p.shortName,
+          mode: p.mode,
+          endpoints,
+        });
+      }
+      if (!lines.length) return;
+
+      lines.sort((a, b) => {
+        if (a.mode !== b.mode) return a.mode === 'tram' ? -1 : 1;
+        return String(a.shortName).localeCompare(String(b.shortName), undefined, { numeric: true });
+      });
+      this._showNetworkPopup(ev.lngLat, lines.slice(0, 8));
+    });
+  }
+
+  _showNetworkPopup(lngLat, lines) {
+    if (this.activePopup) this.activePopup.remove();
+    const html = `
+      <div class="net-popup-list">
+        ${lines.map((l) => {
+          const cls = l.mode === 'tram' ? 'tram' : 'bus';
+          const terms = (l.endpoints && l.endpoints.length > 0) ? l.endpoints.slice(0, 2) : [t(this.lang, l.mode)];
+          return `
+            <button class="net-popup-item" type="button" data-net-feed="${escapeHtml(l.feed)}" data-net-route="${escapeHtml(l.routeId)}">
+              <span class="line-badge ${cls}" aria-hidden="true">${escapeHtml(l.shortName)}</span>
+              <span class="net-popup-terminals">
+                ${terms.map((name) => `<span class="net-popup-term">${escapeHtml(name)}</span>`).join('')}
+              </span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+    `;
+    const popup = new maplibregl.Popup({ offset: 8, maxWidth: '280px' })
+      .setLngLat(lngLat)
+      .setHTML(html)
+      .addTo(this.map);
+
+    const el = popup.getElement();
+    if (el) {
+      el.querySelectorAll('[data-net-route]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          popup.remove();
+          if (this.onSelectLine) this.onSelectLine(btn.dataset.netFeed, btn.dataset.netRoute);
+        });
+      });
+    }
+
+    this.activePopup = popup;
+    this.activePopupVehId = null;
+    popup.on('close', () => {
+      if (this.activePopup === popup) {
+        this.activePopup = null;
+      }
+    });
   }
 
   _followedLngLat() {
@@ -492,6 +666,8 @@ export class LineMap {
   }
 
   setLineDirection(line, directionId, shapes, stops, focusedStopId, vehicles, shouldFit = true) {
+    this.mode = 'line';
+    this._clearNetworkSources();
     this.line = line;
     this.directionId = directionId;
     this.shapes = shapes || [];
@@ -508,6 +684,97 @@ export class LineMap {
     if (shouldFit) {
       this.fitRoute();
     }
+  }
+
+  setNetworkMode(lines, filter = 'all', shouldFit = true) {
+    this.mode = 'network';
+    this.networkLines = lines || [];
+    this.networkFilter = filter || 'all';
+    this.line = null;
+    this.shapes = [];
+    this.stops = [];
+    this.focusedStopId = null;
+    if (this.animFrame) {
+      cancelAnimationFrame(this.animFrame);
+      this.animFrame = null;
+    }
+    this.targetVehicles = new Map();
+    this.displayVehicles = new Map();
+    if (this.followedVehicleId) {
+      this.stopFollowing();
+    }
+    if (this.activePopup) {
+      this.activePopup.remove();
+    }
+    this._clearLineOverlays();
+    this._syncNetworkSources();
+    if (shouldFit) {
+      this.fitNetwork();
+    }
+  }
+
+  setNetworkFilter(filter) {
+    this.networkFilter = filter || 'all';
+    if (this.activePopup) this.activePopup.remove();
+    if (this.mode === 'network') {
+      this._syncNetworkSources();
+    }
+  }
+
+  fitNetwork() {
+    this.map.easeTo({
+      center: KRAKOW_CENTER,
+      zoom: 12,
+      duration: prefersReducedMotion() ? 0 : 450,
+    });
+  }
+
+  _clearLineOverlays() {
+    if (!this.ready) return;
+    for (const name of ['route-shapes', 'route-stops', 'vehicles']) {
+      const src = this.map.getSource(name);
+      if (src) src.setData(emptyFC());
+    }
+  }
+
+  _clearNetworkSources() {
+    if (!this.ready) return;
+    for (const name of ['network-buses', 'network-trams']) {
+      const src = this.map.getSource(name);
+      if (src) src.setData(emptyFC());
+    }
+  }
+
+  _syncNetworkSources() {
+    if (!this.ready) return;
+    const tramFeatures = [];
+    const busFeatures = [];
+    const showTrams = this.networkFilter === 'all' || this.networkFilter === 'tram';
+    const showBuses = this.networkFilter === 'all' || this.networkFilter === 'bus';
+
+    for (const l of this.networkLines || []) {
+      if (!l.coordinates || l.coordinates.length < 2) continue;
+      if (l.mode === 'tram' && !showTrams) continue;
+      if (l.mode === 'bus' && !showBuses) continue;
+      const feat = {
+        type: 'Feature',
+        properties: {
+          feed: l.feed,
+          routeId: l.routeId,
+          shortName: l.shortName,
+          mode: l.mode,
+          endpoints: JSON.stringify(l.endpoints || []),
+        },
+        geometry: { type: 'LineString', coordinates: l.coordinates },
+      };
+      if (l.mode === 'tram') tramFeatures.push(feat);
+      else busFeatures.push(feat);
+    }
+
+    const tramSrc = this.map.getSource('network-trams');
+    const busSrc = this.map.getSource('network-buses');
+    if (tramSrc) tramSrc.setData({ type: 'FeatureCollection', features: tramFeatures });
+    if (busSrc) busSrc.setData({ type: 'FeatureCollection', features: busFeatures });
   }
 
   updateVehicles(allVehicles) {

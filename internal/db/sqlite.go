@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,8 +22,11 @@ var schemaSQL string
 
 // SQLiteStore implements Store backed by a pure-Go SQLite database in WAL mode.
 type SQLiteStore struct {
-	db      *sql.DB
-	writeMu sync.Mutex
+	db           *sql.DB
+	writeMu      sync.Mutex
+	cacheMu      sync.RWMutex
+	linesCache   []LineSummary
+	networkCache []NetworkLine
 }
 
 // OpenSQLite opens (or creates) the SQLite database at path and applies migrations.
@@ -144,6 +148,10 @@ func (s *SQLiteStore) ReplaceFeed(ctx context.Context, feed string, meta FeedMet
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("db: commit feed %s: %w", feed, err)
 	}
+	s.cacheMu.Lock()
+	s.linesCache = nil
+	s.networkCache = nil
+	s.cacheMu.Unlock()
 	return nil
 }
 
@@ -249,8 +257,17 @@ func (w *sqliteFeedWriter) InsertStopTime(st StopTimeRecord) error {
 	return err
 }
 
-// ListLines returns all routes sorted naturally with primary direction endpoints.
+// ListLines returns all routes sorted naturally with primary direction endpoints and stop names.
 func (s *SQLiteStore) ListLines(ctx context.Context) ([]LineSummary, error) {
+	s.cacheMu.RLock()
+	if s.linesCache != nil {
+		out := make([]LineSummary, len(s.linesCache))
+		copy(out, s.linesCache)
+		s.cacheMu.RUnlock()
+		return out, nil
+	}
+	s.cacheMu.RUnlock()
+
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT feed, route_id, short_name, long_name, mode, is_night, operator, color
 		FROM routes
@@ -319,6 +336,37 @@ func (s *SQLiteStore) ListLines(ctx context.Context) ([]LineSummary, error) {
 		return nil, err
 	}
 
+	// Populate distinct stop names per line using one representative trip per route variant.
+	sRows, err := s.db.QueryContext(ctx, `
+		WITH rep AS (
+			SELECT feed, route_id, MIN(trip_id) AS trip_id
+			FROM trips
+			GROUP BY feed, route_id, direction_id, shape_id, headsign
+		)
+		SELECT DISTINCT rep.feed, rep.route_id, s.name
+		FROM rep
+		JOIN stop_times st ON st.feed = rep.feed AND st.trip_id = rep.trip_id
+		JOIN stops s ON s.feed = st.feed AND s.stop_id = st.stop_id
+		ORDER BY rep.feed, rep.route_id, s.name
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer sRows.Close()
+
+	for sRows.Next() {
+		var feed, routeID, stopName string
+		if err := sRows.Scan(&feed, &routeID, &stopName); err != nil {
+			return nil, err
+		}
+		if i, ok := idx[LookupKey(feed, routeID)]; ok && stopName != "" {
+			lines[i].StopNames = append(lines[i].StopNames, stopName)
+		}
+	}
+	if err := sRows.Err(); err != nil {
+		return nil, err
+	}
+
 	sort.Slice(lines, func(i, j int) bool {
 		if lines[i].Mode != lines[j].Mode {
 			return lines[i].Mode == "tram"
@@ -328,7 +376,203 @@ func (s *SQLiteStore) ListLines(ctx context.Context) ([]LineSummary, error) {
 		}
 		return lines[i].Feed < lines[j].Feed
 	})
+
+	if len(lines) > 0 {
+		s.cacheMu.Lock()
+		s.linesCache = lines
+		s.cacheMu.Unlock()
+		out := make([]LineSummary, len(lines))
+		copy(out, lines)
+		return out, nil
+	}
 	return lines, nil
+}
+
+// GetNetworkMap returns one simplified route polyline per line for the citywide transit network map.
+func (s *SQLiteStore) GetNetworkMap(ctx context.Context) ([]NetworkLine, error) {
+	s.cacheMu.RLock()
+	if s.networkCache != nil {
+		out := make([]NetworkLine, len(s.networkCache))
+		copy(out, s.networkCache)
+		s.cacheMu.RUnlock()
+		return out, nil
+	}
+	s.cacheMu.RUnlock()
+
+	rRows, err := s.db.QueryContext(ctx, `
+		SELECT feed, route_id, short_name, mode
+		FROM routes
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rRows.Close()
+
+	var lines []NetworkLine
+	idx := make(map[string]int)
+	for rRows.Next() {
+		var l NetworkLine
+		if err := rRows.Scan(&l.Feed, &l.RouteID, &l.ShortName, &l.Mode); err != nil {
+			return nil, err
+		}
+		l.Endpoints = []string{}
+		idx[LookupKey(l.Feed, l.RouteID)] = len(lines)
+		lines = append(lines, l)
+	}
+	if err := rRows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Primary endpoints per direction.
+	hRows, err := s.db.QueryContext(ctx, `
+		SELECT feed, route_id, direction_id, headsign, COUNT(*) AS cnt
+		FROM trips
+		WHERE headsign != ''
+		GROUP BY feed, route_id, direction_id, headsign
+		ORDER BY feed, route_id, direction_id, cnt DESC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer hRows.Close()
+
+	seenDir := make(map[string]bool)
+	for hRows.Next() {
+		var feed, routeID, headsign string
+		var dirID, cnt int
+		if err := hRows.Scan(&feed, &routeID, &dirID, &headsign, &cnt); err != nil {
+			return nil, err
+		}
+		dirKey := fmt.Sprintf("%s\x00%s\x00%d", feed, routeID, dirID)
+		if seenDir[dirKey] {
+			continue
+		}
+		seenDir[dirKey] = true
+		if i, ok := idx[LookupKey(feed, routeID)]; ok {
+			dup := false
+			for _, ep := range lines[i].Endpoints {
+				if ep == headsign {
+					dup = true
+					break
+				}
+			}
+			if !dup && len(lines[i].Endpoints) < 2 {
+				lines[i].Endpoints = append(lines[i].Endpoints, headsign)
+			}
+		}
+	}
+	if err := hRows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Pick the most frequent non-empty shape_id per (feed, route_id).
+	shChoiceRows, err := s.db.QueryContext(ctx, `
+		SELECT feed, route_id, shape_id, COUNT(*) AS cnt
+		FROM trips
+		WHERE shape_id != ''
+		GROUP BY feed, route_id, shape_id
+		ORDER BY feed, route_id, cnt DESC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer shChoiceRows.Close()
+
+	routeShape := make(map[string]string)
+	wantedShapes := make(map[string]bool)
+	for shChoiceRows.Next() {
+		var feed, routeID, shapeID string
+		var cnt int
+		if err := shChoiceRows.Scan(&feed, &routeID, &shapeID, &cnt); err != nil {
+			return nil, err
+		}
+		rKey := LookupKey(feed, routeID)
+		if _, exists := routeShape[rKey]; exists {
+			continue
+		}
+		routeShape[rKey] = shapeID
+		wantedShapes[LookupKey(feed, shapeID)] = true
+	}
+	if err := shChoiceRows.Err(); err != nil {
+		return nil, err
+	}
+
+	// Load coordinates for all selected shapes in one sequential scan.
+	shapeCoords := make(map[string][][2]float64, len(wantedShapes))
+	if len(wantedShapes) > 0 {
+		pRows, err := s.db.QueryContext(ctx, `
+			SELECT feed, shape_id, lat, lon
+			FROM shapes
+			ORDER BY feed, shape_id, seq ASC
+		`)
+		if err != nil {
+			return nil, err
+		}
+		defer pRows.Close()
+
+		for pRows.Next() {
+			var feed, shapeID string
+			var lat, lon float64
+			if err := pRows.Scan(&feed, &shapeID, &lat, &lon); err != nil {
+				return nil, err
+			}
+			k := LookupKey(feed, shapeID)
+			if wantedShapes[k] {
+				shapeCoords[k] = append(shapeCoords[k], [2]float64{lon, lat})
+			}
+		}
+		if err := pRows.Err(); err != nil {
+			return nil, err
+		}
+	}
+
+	out := make([]NetworkLine, 0, len(lines))
+	for _, l := range lines {
+		rKey := LookupKey(l.Feed, l.RouteID)
+		var coords [][2]float64
+		if shID, ok := routeShape[rKey]; ok {
+			coords = shapeCoords[LookupKey(l.Feed, shID)]
+		}
+		if len(coords) < 2 {
+			var tripID string
+			err := s.db.QueryRowContext(ctx, `
+				SELECT trip_id FROM trips WHERE feed = ? AND route_id = ? LIMIT 1
+			`, l.Feed, l.RouteID).Scan(&tripID)
+			if err == nil && tripID != "" {
+				stops, err := s.loadTripStops(ctx, l.Feed, tripID)
+				if err == nil && len(stops) >= 2 {
+					coords = make([][2]float64, 0, len(stops))
+					for _, st := range stops {
+						coords = append(coords, [2]float64{st.Lon, st.Lat})
+					}
+				}
+			}
+		}
+		if len(coords) < 2 {
+			continue
+		}
+		l.Coordinates = roundPolyline(simplifyPolyline(coords, 0.00010))
+		if len(l.Coordinates) >= 2 {
+			out = append(out, l)
+		}
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Mode != out[j].Mode {
+			return out[i].Mode == "tram"
+		}
+		if c := compareNatural(out[i].ShortName, out[j].ShortName); c != 0 {
+			return c < 0
+		}
+		return out[i].Feed < out[j].Feed
+	})
+
+	if len(out) > 0 {
+		s.cacheMu.Lock()
+		s.networkCache = out
+		s.cacheMu.Unlock()
+	}
+	return out, nil
 }
 
 // GetLineDetail returns metadata, directions with ordered stops, and route shapes for a line.
@@ -891,4 +1135,71 @@ func splitLeadingInt(s string) (int, string) {
 		return -1, s
 	}
 	return v, s[i:]
+}
+
+// simplifyPolyline reduces vertex count using iterative Douglas-Peucker while preserving endpoints.
+func simplifyPolyline(pts [][2]float64, epsilon float64) [][2]float64 {
+	if len(pts) <= 2 || epsilon <= 0 {
+		return pts
+	}
+	keep := make([]bool, len(pts))
+	keep[0] = true
+	keep[len(pts)-1] = true
+
+	type span struct{ start, end int }
+	stack := []span{{0, len(pts) - 1}}
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if cur.end <= cur.start+1 {
+			continue
+		}
+		maxDist := -1.0
+		maxIdx := -1
+		a, b := pts[cur.start], pts[cur.end]
+		for i := cur.start + 1; i < cur.end; i++ {
+			if d := perpDistance(pts[i], a, b); d > maxDist {
+				maxDist = d
+				maxIdx = i
+			}
+		}
+		if maxDist > epsilon && maxIdx >= 0 {
+			keep[maxIdx] = true
+			stack = append(stack, span{cur.start, maxIdx}, span{maxIdx, cur.end})
+		}
+	}
+
+	out := make([][2]float64, 0, len(pts))
+	for i, p := range pts {
+		if keep[i] {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func perpDistance(p, a, b [2]float64) float64 {
+	dx := b[0] - a[0]
+	dy := b[1] - a[1]
+	if dx == 0 && dy == 0 {
+		return math.Hypot(p[0]-a[0], p[1]-a[1])
+	}
+	t := ((p[0]-a[0])*dx + (p[1]-a[1])*dy) / (dx*dx + dy*dy)
+	if t < 0 {
+		t = 0
+	} else if t > 1 {
+		t = 1
+	}
+	return math.Hypot(p[0]-(a[0]+t*dx), p[1]-(a[1]+t*dy))
+}
+
+func roundPolyline(pts [][2]float64) [][2]float64 {
+	out := make([][2]float64, len(pts))
+	for i, p := range pts {
+		out[i] = [2]float64{
+			math.Round(p[0]*1e5) / 1e5,
+			math.Round(p[1]*1e5) / 1e5,
+		}
+	}
+	return out
 }
