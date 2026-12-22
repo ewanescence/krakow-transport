@@ -1,4 +1,4 @@
-const CACHE_NAME = 'krakow-transport-v10';
+const CACHE_NAME = 'krakow-transport-v11';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -14,6 +14,16 @@ const APP_SHELL = [
   '/icons/icon-512.png',
   '/vendor/maplibre/maplibre-gl.js',
   '/vendor/maplibre/maplibre-gl.css',
+  '/vendor/fonts/ibm-plex-sans-latin-400-normal.woff2',
+  '/vendor/fonts/ibm-plex-sans-latin-ext-400-normal.woff2',
+  '/vendor/fonts/ibm-plex-sans-latin-600-normal.woff2',
+  '/vendor/fonts/ibm-plex-sans-latin-ext-600-normal.woff2',
+  '/vendor/fonts/ibm-plex-sans-latin-700-normal.woff2',
+  '/vendor/fonts/ibm-plex-sans-latin-ext-700-normal.woff2',
+  '/vendor/fonts/ibm-plex-mono-latin-500-normal.woff2',
+  '/vendor/fonts/ibm-plex-mono-latin-ext-500-normal.woff2',
+  '/vendor/fonts/ibm-plex-mono-latin-700-normal.woff2',
+  '/vendor/fonts/ibm-plex-mono-latin-ext-700-normal.woff2',
 ];
 
 self.addEventListener('install', (event) => {
@@ -37,11 +47,9 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  // Only handle same-origin app shell; let API, SSE, and external vector tiles hit the network.
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname === '/healthz') return;
 
-  // Cache-first for immutable vendored assets.
   if (url.pathname.startsWith('/vendor/')) {
     event.respondWith(
       caches.match(request).then((cached) => cached || fetch(request).then((resp) => {
@@ -55,7 +63,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for app shell assets.
   event.respondWith(
     caches.match(request).then((cached) => {
       const fetchPromise = fetch(request, { cache: 'no-cache' }).then((resp) => {

@@ -7,27 +7,31 @@ const STYLES = {
   dark: 'https://tiles.openfreemap.org/styles/dark',
 };
 
-// Official City of Kraków & KMK visual identity colors.
+// Official City of Kraków & KMK high-contrast signage palette (RGAA AA/AAA).
 const PALETTE = {
   light: {
-    tram: '#0064a7',
-    bus: '#c8102e',
-    night: '#182436',
+    tram: '#005a99',
+    bus: '#b80f2a',
+    night: '#111827',
     nightBorder: '#ffcc00',
     halo: '#ffffff',
     stopFill: '#ffffff',
-    stopText: '#0f172a',
+    stopText: '#111827',
   },
   dark: {
-    tram: '#1d82d2',
-    bus: '#e03144',
-    night: '#0b1320',
+    tram: '#2f8edb',
+    bus: '#f05265',
+    night: '#0d1117',
     nightBorder: '#ffcc00',
-    halo: '#0f172a',
-    stopFill: '#0f172a',
-    stopText: '#f1f5f9',
+    halo: '#0d1117',
+    stopFill: '#0d1117',
+    stopText: '#f0f6fc',
   },
 };
+
+function prefersReducedMotion() {
+  return typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
 
 let mapLibrePromise = null;
 
@@ -152,42 +156,39 @@ function drawBusSilhouette(ctx, cx, cy, color, cutout) {
   ctx.restore();
 }
 
+// Sharp rectangular Swiss transit plate (116x58 @ 2x -> 58x29 CSS px, 3px corner radius).
 function makePillBadge(fill, border, fg, mode) {
   const w = 116;
-  const h = 60;
+  const h = 58;
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
   const ctx = canvas.getContext('2d');
 
-  ctx.save();
-  ctx.shadowColor = 'rgba(0,0,0,0.28)';
-  ctx.shadowBlur = 7;
-  ctx.shadowOffsetY = 2;
-  drawRoundRect(ctx, 5, 5, w - 10, h - 10, (h - 10) / 2);
+  drawRoundRect(ctx, 3, 3, w - 6, h - 6, 6);
   ctx.fillStyle = fill;
   ctx.fill();
-  ctx.restore();
 
-  drawRoundRect(ctx, 5, 5, w - 10, h - 10, (h - 10) / 2);
-  ctx.lineWidth = 3.5;
+  drawRoundRect(ctx, 3, 3, w - 6, h - 6, 6);
+  ctx.lineWidth = 4;
   ctx.strokeStyle = border;
   ctx.stroke();
 
+  // Crisp vertical divider separating mode icon and line number
   ctx.save();
   ctx.strokeStyle = fg;
-  ctx.globalAlpha = 0.28;
-  ctx.lineWidth = 1.8;
+  ctx.globalAlpha = 0.4;
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(46, 16);
-  ctx.lineTo(46, h - 16);
+  ctx.moveTo(46, 13);
+  ctx.lineTo(46, h - 13);
   ctx.stroke();
   ctx.restore();
 
   if (mode === 'tram') {
-    drawTramSilhouette(ctx, 27, 30.5, fg, fill);
+    drawTramSilhouette(ctx, 25, 29.5, fg, fill);
   } else {
-    drawBusSilhouette(ctx, 27, 30.5, fg, fill);
+    drawBusSilhouette(ctx, 25, 29.5, fg, fill);
   }
 
   return ctx.getImageData(0, 0, w, h);
@@ -255,12 +256,13 @@ export class LineMap {
   _setupLayers() {
     const pal = PALETTE[this.theme] || PALETTE.light;
 
-    for (const [name, fill, border, fg, mode] of [
-      ['badge-tram', pal.tram, pal.halo, '#ffffff', 'tram'],
-      ['badge-bus', pal.bus, pal.halo, '#ffffff', 'bus'],
+    const badges = [
+      ['badge-tram', pal.tram, pal.halo, this.theme === 'dark' ? '#0d1117' : '#ffffff', 'tram'],
+      ['badge-bus', pal.bus, pal.halo, this.theme === 'dark' ? '#0d1117' : '#ffffff', 'bus'],
       ['badge-night-tram', pal.night, pal.nightBorder, pal.nightBorder, 'tram'],
       ['badge-night-bus', pal.night, pal.nightBorder, pal.nightBorder, 'bus'],
-    ]) {
+    ];
+    for (const [name, fill, border, fg, mode] of badges) {
       if (this.map.hasImage(name)) this.map.removeImage(name);
       this.map.addImage(name, makePillBadge(fill, border, fg, mode), { pixelRatio: 2 });
     }
@@ -393,7 +395,7 @@ export class LineMap {
           'text-ignore-placement': true,
         },
         paint: {
-          'text-color': ['case', ['get', 'isNight'], pal.nightBorder, '#ffffff'],
+          'text-color': ['case', ['get', 'isNight'], pal.nightBorder, this.theme === 'dark' ? '#0d1117' : '#ffffff'],
         },
       });
     }
@@ -461,7 +463,7 @@ export class LineMap {
     this.map.easeTo({
       center: lngLat,
       zoom: Math.max(this.map.getZoom(), 15),
-      duration: 500,
+      duration: prefersReducedMotion() ? 0 : 450,
     });
     if (openPopup) this.showVehiclePopup(veh);
     return true;
@@ -555,6 +557,11 @@ export class LineMap {
     }
 
     if (this.animFrame) cancelAnimationFrame(this.animFrame);
+    if (prefersReducedMotion()) {
+      this._renderVehicles(1);
+      this.animFrame = null;
+      return;
+    }
     this.animStart = performance.now();
     const step = (now) => {
       const p = Math.min(1, (now - this.animStart) / this.animDuration);
@@ -599,7 +606,7 @@ export class LineMap {
     this.map.once('moveend', () => {
       this.isCameraAnimating = false;
     });
-    const opts = { zoom: targetZoom, duration: 220 };
+    const opts = { zoom: targetZoom, duration: prefersReducedMotion() ? 0 : 220 };
     if (followed) {
       opts.center = followed;
     }
@@ -740,8 +747,8 @@ export class LineMap {
     const delayBadge = delayMin === null
       ? ''
       : delayMin === 0
-        ? `<span class="delay-badge ontime">${escapeHtml(t(this.lang, 'onTime'))}</span>`
-        : `<span class="delay-badge ${delayMin > 0 ? 'late' : 'early'}">${escapeHtml(t(this.lang, 'delayMin', delayMin))}</span>`;
+        ? `<span class="status-chip ontime">${escapeHtml(t(this.lang, 'onTime'))}</span>`
+        : `<span class="status-chip ${delayMin > 0 ? 'late' : 'early'}">${escapeHtml(t(this.lang, 'delayMin', delayMin))}</span>`;
     const gpsAgeSec = v.timestamp > 0 ? Math.max(0, Math.round(Date.now() / 1000 - v.timestamp)) : null;
 
     return `

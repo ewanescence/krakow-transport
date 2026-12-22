@@ -57,15 +57,45 @@ function detectTheme() {
 
 function applyTheme(theme) {
   state.theme = theme;
+  const isDark = theme === 'dark';
   document.documentElement.setAttribute('data-theme', theme);
-  document.getElementById('icon-moon').classList.toggle('hidden', theme === 'dark');
-  document.getElementById('icon-sun').classList.toggle('hidden', theme !== 'dark');
+  document.getElementById('icon-moon').classList.toggle('hidden', isDark);
+  document.getElementById('icon-sun').classList.toggle('hidden', !isDark);
   const mapMoon = document.getElementById('map-icon-moon');
   const mapSun = document.getElementById('map-icon-sun');
-  if (mapMoon) mapMoon.classList.toggle('hidden', theme === 'dark');
-  if (mapSun) mapSun.classList.toggle('hidden', theme !== 'dark');
+  if (mapMoon) mapMoon.classList.toggle('hidden', isDark);
+  if (mapSun) mapSun.classList.toggle('hidden', !isDark);
+  const themeLabel = t(state.lang, isDark ? 'lightTheme' : 'darkTheme');
+  const themeAria = t(state.lang, isDark ? 'switchToLight' : 'switchToDark');
+  for (const id of ['theme-label', 'map-theme-label']) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = themeLabel;
+  }
+  for (const id of ['btn-theme', 'btn-map-theme']) {
+    const btn = document.getElementById(id);
+    if (btn) {
+      btn.setAttribute('aria-pressed', isDark ? 'true' : 'false');
+      btn.setAttribute('aria-label', themeAria);
+      btn.title = themeAria;
+    }
+  }
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = theme === 'dark' ? '#0b1220' : '#0064a7';
+  if (meta) meta.content = isDark ? '#0d1117' : '#005a99';
+}
+
+function syncLangButtons() {
+  const nextLabel = state.lang === 'en' ? 'PL' : 'EN';
+  const nextLangAttr = state.lang === 'en' ? 'pl' : 'en';
+  const nextAria = t(state.lang, 'switchLangLabel');
+  for (const id of ['btn-lang', 'btn-map-lang']) {
+    const btn = document.getElementById(id);
+    if (btn) {
+      btn.textContent = nextLabel;
+      btn.setAttribute('lang', nextLangAttr);
+      btn.setAttribute('aria-label', nextAria);
+      btn.title = nextAria;
+    }
+  }
 }
 
 function toggleTheme() {
@@ -79,10 +109,8 @@ function toggleLanguage() {
   state.lang = state.lang === 'en' ? 'pl' : 'en';
   setLang(state.lang);
   applyStaticI18n(state.lang);
-  const nextLabel = state.lang === 'en' ? 'PL' : 'EN';
-  document.getElementById('btn-lang').textContent = nextLabel;
-  const mapLangBtn = document.getElementById('btn-map-lang');
-  if (mapLangBtn) mapLangBtn.textContent = nextLabel;
+  applyTheme(state.theme);
+  syncLangButtons();
   if (lineMap) lineMap.setLang(state.lang);
   if (state.view === 'home') updateLiveCountsUI();
   if (state.detail) {
@@ -97,22 +125,24 @@ function toggleLanguage() {
 
 applyTheme(state.theme);
 applyStaticI18n(state.lang);
-const initLangLabel = state.lang === 'en' ? 'PL' : 'EN';
-document.getElementById('btn-lang').textContent = initLangLabel;
-document.getElementById('btn-map-lang').textContent = initLangLabel;
+syncLangButtons();
 
 // DOM refs
+const mainContent = document.getElementById('main-content');
 const viewHome = document.getElementById('view-home');
 const viewDetail = document.getElementById('view-detail');
 const viewMap = document.getElementById('view-map');
 const linesContainer = document.getElementById('lines-container');
 const detailShell = document.getElementById('detail-shell');
-const statusDot = document.getElementById('status-dot');
+const statusBadge = document.getElementById('status-badge');
 const statusText = document.getElementById('status-text');
 const vehicleTotalEl = document.getElementById('vehicle-total');
 const offlineBanner = document.getElementById('offline-banner');
 const searchInput = document.getElementById('search-input');
 const searchClear = document.getElementById('search-clear');
+const mapSrHeading = document.getElementById('map-sr-heading');
+const mapBackLabel = document.getElementById('map-back-label');
+const btnBackDetail = document.getElementById('btn-back-detail');
 const mapLineMeta = document.getElementById('map-line-meta');
 const btnMapVehicles = document.getElementById('btn-map-vehicles');
 const mapVehiclesPanel = document.getElementById('map-vehicles-panel');
@@ -254,7 +284,7 @@ function renderMapVehiclesPanel() {
     .sort((a, b) => String(a.label || a.id).localeCompare(String(b.label || b.id), undefined, { numeric: true }));
 
   if (list.length === 0) {
-    mapVehiclesPanel.innerHTML = `<div class="empty-inline" style="padding:14px 8px">${escapeHtml(t(state.lang, 'noVehiclesList'))}</div>`;
+    mapVehiclesPanel.innerHTML = `<p class="empty-block" style="border:none;padding:14px 12px">${escapeHtml(t(state.lang, 'noVehiclesList'))}</p>`;
     return;
   }
 
@@ -267,8 +297,8 @@ function renderMapVehiclesPanel() {
         const badge = delayMin === null
           ? ''
           : delayMin === 0
-            ? `<span class="delay-badge ontime">${escapeHtml(t(state.lang, 'onTime'))}</span>`
-            : `<span class="delay-badge ${delayMin > 0 ? 'late' : 'early'}">${escapeHtml(t(state.lang, 'delayMin', delayMin))}</span>`;
+            ? `<span class="status-chip ontime">${escapeHtml(t(state.lang, 'onTime'))}</span>`
+            : `<span class="status-chip ${delayMin > 0 ? 'late' : 'early'}">${escapeHtml(t(state.lang, 'delayMin', delayMin))}</span>`;
         const title = v.label ? `${t(state.lang, v.mode)} #${v.label}` : `${t(state.lang, v.mode)} ${v.shortName}`;
         const sub = v.nextStopName ? `→ ${v.nextStopName}` : (v.headsign || v.operator);
         return `
@@ -321,6 +351,7 @@ function formatClockNow() {
 }
 
 function setView(view) {
+  const prevView = state.view;
   state.view = view;
   viewHome.classList.toggle('hidden', view !== 'home');
   viewDetail.classList.toggle('hidden', view !== 'detail');
@@ -341,8 +372,15 @@ function setView(view) {
 
   if (view === 'map') {
     startMapAgeTimer();
+    btnBackDetail.focus({ preventScroll: true });
   } else {
     stopMapAgeTimer();
+    if (prevView === 'map' && view === 'detail') {
+      const openBtn = detailShell.querySelector('#btn-open-map');
+      if (openBtn) openBtn.focus({ preventScroll: true });
+    } else if (prevView !== view && mainContent) {
+      mainContent.focus({ preventScroll: true });
+    }
   }
 }
 
@@ -709,16 +747,22 @@ function syncMapOverlayUI() {
   const ageText = state.lastSnapshotAt
     ? `· ${t(state.lang, 'updatedAgo', Math.max(0, Math.floor((Date.now() - state.lastSnapshotAt) / 1000)))}`
     : '';
+  const lineName = `${t(state.lang, line.mode)} ${line.shortName}`;
+  mapSrHeading.textContent = t(state.lang, 'mapHeading', lineName);
+  const backLabel = t(state.lang, 'lineShortLabel', line.shortName);
+  mapBackLabel.textContent = backLabel;
+  btnBackDetail.setAttribute('aria-label', `${t(state.lang, 'backToLine')} (${lineName})`);
+  btnBackDetail.title = `${t(state.lang, 'backToLine')} (${lineName})`;
   mapLineMeta.innerHTML = `
-    <span class="line-badge ${badgeClass(line)}">${escapeHtml(line.shortName)}</span>
+    <span class="line-badge ${badgeClass(line)}" aria-hidden="true">${escapeHtml(line.shortName)}</span>
     <span>${escapeHtml(t(state.lang, 'activeVehicles', dirCount))}</span>
-    <span class="card-subtitle" data-map-age>${escapeHtml(ageText)}</span>
+    <span data-map-age>${escapeHtml(ageText)}</span>
   `;
 
   if (dirs.length > 1) {
     mapDirSwitch.classList.remove('hidden');
     mapDirSwitch.innerHTML = dirs.map((d, i) => `
-      <button class="map-dir-btn ${i === state.directionIdx ? 'active' : ''}" type="button" data-map-dir-idx="${i}">
+      <button class="map-dir-btn ${i === state.directionIdx ? 'active' : ''}" type="button" data-map-dir-idx="${i}" aria-pressed="${i === state.directionIdx ? 'true' : 'false'}">
         → ${escapeHtml(d.headsign || `${line.shortName} (${d.id})`)}
       </button>
     `).join('');
@@ -792,19 +836,50 @@ const stream = new VehicleStream({
     updateLiveCountsUI();
   },
   onStatus: (status) => {
-    statusDot.className = `status-dot ${status === 'connected' ? 'connected' : status === 'offline' ? 'offline' : 'connecting'}`;
+    statusBadge.className = `status-tag ${status === 'connected' ? 'connected' : status === 'offline' ? 'offline' : 'connecting'}`;
     statusText.textContent = t(state.lang, status === 'connected' ? 'live' : status);
     offlineBanner.classList.toggle('hidden', navigator.onLine);
   },
 });
 
-// UI events
-document.querySelectorAll('.filter-pill').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    state.filter = btn.dataset.filter;
-    document.querySelectorAll('.filter-pill').forEach((b) => b.classList.toggle('active', b === btn));
-    updateLiveCountsUI();
+// UI events: WAI-ARIA mode tabs with roving keyboard arrow navigation (RGAA 7.1 / 7.3)
+const modeTabs = Array.from(document.querySelectorAll('#mode-tablist [data-filter]'));
+function selectModeTab(btn, moveFocus = false) {
+  state.filter = btn.dataset.filter;
+  modeTabs.forEach((b) => {
+    const active = b === btn;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-selected', active ? 'true' : 'false');
+    b.tabIndex = active ? 0 : -1;
   });
+  if (moveFocus) btn.focus();
+  updateLiveCountsUI();
+}
+modeTabs.forEach((btn, idx) => {
+  btn.addEventListener('click', () => selectModeTab(btn, false));
+  btn.addEventListener('keydown', (ev) => {
+    let nextIdx = -1;
+    if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % modeTabs.length;
+    else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + modeTabs.length) % modeTabs.length;
+    else if (ev.key === 'Home') nextIdx = 0;
+    else if (ev.key === 'End') nextIdx = modeTabs.length - 1;
+    if (nextIdx >= 0) {
+      ev.preventDefault();
+      selectModeTab(modeTabs[nextIdx], true);
+    }
+  });
+});
+
+// Escape closes vehicle switcher first, then exits live map cleanly (RGAA 7.3 / no keyboard trap)
+document.addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Escape' || state.view !== 'map') return;
+  if (state.mapVehiclesOpen) {
+    setMapVehiclesOpen(false);
+    btnMapVehicles.focus();
+  } else if (state.detail) {
+    const { feed, routeId } = state.detail.line;
+    location.hash = `#/line/${encodeURIComponent(feed)}/${encodeURIComponent(routeId)}`;
+  }
 });
 
 searchInput.addEventListener('input', () => {
@@ -897,7 +972,7 @@ window.addEventListener('online', () => {
 });
 window.addEventListener('offline', () => {
   offlineBanner.classList.remove('hidden');
-  statusDot.className = 'status-dot offline';
+  statusBadge.className = 'status-tag offline';
   statusText.textContent = t(state.lang, 'offline');
 });
 

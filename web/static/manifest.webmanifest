@@ -1,13 +1,13 @@
 {
   "name": "Krakow Transport",
   "short_name": "Krakow Transport",
-  "description": "Real-time trams and buses across Kraków powered by ZTP open data.",
+  "description": "Minimal, accessible schedules and on-demand live tracking for Kraków trams and buses powered by official ZTP open data.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#f8fafc",
-  "theme_color": "#0064a7",
+  "background_color": "#f6f6f4",
+  "theme_color": "#005a99",
   "lang": "en",
   "icons": [
     {
