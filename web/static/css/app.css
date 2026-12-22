@@ -92,24 +92,22 @@
   --border-strong: #6b7280;
   --rule-strong: #111827;
 
-  /* Verified Kraków Civic Palette */
+  /* Verified Zero-Red Kraków Civic Palette */
   --tram: #005a99;
   --tram-hover: #00467a;
   --tram-fg: #ffffff;
   --tram-soft: #e8f1f8;
-  --bus: #b80f2a;
+  --bus: #0b6b58;
+  --bus-hover: #085445;
   --bus-fg: #ffffff;
-  --bus-soft: #fdecef;
-  --night: #111827;
-  --night-fg: #ffcc00;
-  --night-border: #ffcc00;
+  --bus-soft: #e6f4f1;
 
   --ok: #116329;
   --ok-bg: #e6f4ea;
   --ok-border: #116329;
-  --late: #b80f2a;
-  --late-bg: #fdecef;
-  --late-border: #b80f2a;
+  --late: #8a4b08;
+  --late-bg: #fef3c7;
+  --late-border: #b45309;
   --early: #005a99;
   --early-bg: #e8f1f8;
   --early-border: #005a99;
@@ -138,24 +136,22 @@
   --tram-hover: #4ea1e4;
   --tram-fg: #0d1117;
   --tram-soft: #10263a;
-  --bus: #f05265;
+  --bus: #2dd4bf;
+  --bus-hover: #5eead4;
   --bus-fg: #0d1117;
-  --bus-soft: #36131a;
-  --night: #0d1117;
-  --night-fg: #ffcc00;
-  --night-border: #ffcc00;
+  --bus-soft: #0d2b28;
 
   --ok: #4ade80;
   --ok-bg: #0d2818;
   --ok-border: #22c55e;
-  --late: #ff8a96;
-  --late-bg: #36131a;
-  --late-border: #f05265;
+  --late: #fbbf24;
+  --late-bg: #2d220a;
+  --late-border: #f59e0b;
   --early: #79bfff;
   --early-bg: #10263a;
   --early-border: #2f8edb;
   --alert-bg: #2d220a;
-  --alert-border: #ffcc00;
+  --alert-border: #fbbf24;
   --alert-ink: #f0f6fc;
 
   --focus-ring: #60a5fa;
@@ -390,12 +386,6 @@ select,
   color: var(--ink);
 }
 
-.page-subtitle {
-  margin: 6px 0 0;
-  font-size: 15px;
-  color: var(--ink-secondary);
-}
-
 .search-field {
   margin-bottom: 18px;
   max-width: 520px;
@@ -558,29 +548,7 @@ select,
 }
 
 .plate-tile.bus:hover {
-  filter: brightness(0.92);
-}
-
-.plate-tile.night {
-  background: var(--night);
-  color: var(--night-fg);
-  border: 2px solid var(--night-border);
-}
-
-.plate-tile.night:hover {
-  background: #1f2937;
-}
-
-.plate-tile.is-active-service::after {
-  content: "";
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  width: 6px;
-  height: 6px;
-  background: currentColor;
-  border-radius: 1px;
-  opacity: 0.85;
+  background: var(--bus-hover);
 }
 
 .plate-tile.has-alert::before {
@@ -592,7 +560,7 @@ select,
   height: 0;
   border-style: solid;
   border-width: 11px 11px 0 0;
-  border-color: var(--night-border) transparent transparent transparent;
+  border-color: var(--alert-border) transparent transparent transparent;
 }
 
 /* Search Row List (when searching) */
@@ -622,7 +590,7 @@ select,
   background: var(--surface);
 }
 
-.line-row-meta {
+.line-row-terminals {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -630,17 +598,13 @@ select,
   gap: 2px;
 }
 
-.line-row-endpoints {
-  font-size: 15px;
+.terminal-line {
+  font-size: 14.5px;
   font-weight: 600;
+  line-height: 1.25;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.line-row-sub {
-  font-size: 13px;
-  color: var(--ink-secondary);
 }
 
 .line-row-right {
@@ -674,12 +638,6 @@ select,
 .line-badge.bus {
   background: var(--bus);
   color: var(--bus-fg);
-}
-
-.line-badge.night {
-  background: var(--night);
-  color: var(--night-fg);
-  border: 2px solid var(--night-border);
 }
 
 .status-chip {
@@ -780,14 +738,6 @@ select,
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.1;
-}
-
-.detail-meta {
-  margin: 0;
-  font-family: var(--font-mono);
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--ink-secondary);
 }
 
 /* Flat Architectural Controls Band */

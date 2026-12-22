@@ -188,8 +188,76 @@ func TestPollEnrichmentFallbackTTLAndSSE(t *testing.T) {
 
 	// Live delay overlay on scheduled departures.
 	deps := []db.Departure{{TripID: "t1", StopSeq: 2, StopID: "stop_1", ScheduledSec: 12*3600 + 5*60}}
-	svc.ApplyLiveDelays("T", deps, time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
-	if !deps[0].IsLive || deps[0].LiveTime != "12:08" || deps[0].MinutesUntil != 8 {
-		t.Fatalf("unexpected live delay overlay: %+v", deps[0])
+	got := svc.ApplyLiveDelays("T", deps, time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
+	if len(got) != 1 || !got[0].IsLive || got[0].LiveTime != "12:08" || got[0].MinutesUntil != 8 {
+		t.Fatalf("unexpected live delay overlay: %+v", got)
+	}
+}
+
+func TestApplyLiveDelaysFilteringAndSorting(t *testing.T) {
+	now := time.Date(2026, 12, 21, 18, 55, 0, 0, time.UTC)
+	nowSec := 18*3600 + 55*60
+	delay4m := 240
+	absTime := now.Add(3 * time.Minute).Unix()
+
+	svc := NewService(nil, "https://rt.test", 90*time.Second, NewHub(), nil)
+	svc.cache = map[string]cachedVehicle{
+		"T:v_passed": {
+			vehicle:  Vehicle{Feed: "T", TripID: "trip_passed", CurrentStopSequence: 10},
+			lastSeen: now,
+		},
+		"T:v_here": {
+			vehicle:  Vehicle{Feed: "T", TripID: "trip_at_stop", CurrentStopSequence: 5},
+			lastSeen: now,
+		},
+	}
+	svc.delays = map[string]tripDelayInfo{
+		db.LookupKey("T", "trip_late"): {
+			byStopSeq: map[uint32]stopDelay{
+				5: {delaySec: &delay4m},
+			},
+			byStopID: map[string]stopDelay{},
+		},
+		db.LookupKey("T", "trip_abs_time"): {
+			byStopSeq: map[uint32]stopDelay{
+				5: {timeSec: &absTime},
+			},
+			byStopID: map[string]stopDelay{},
+		},
+	}
+
+	deps := []db.Departure{
+		{TripID: "trip_expired_sched", StopSeq: 5, StopID: "s5", ScheduledSec: nowSec - 120}, // 2m past, no live -> drop
+		{TripID: "trip_grace", StopSeq: 5, StopID: "s5", ScheduledSec: nowSec - 15},          // 15s past -> keep as now
+		{TripID: "trip_late", StopSeq: 5, StopID: "s5", ScheduledSec: nowSec - 120},          // 2m past, +4m live -> keep at +2m
+		{TripID: "trip_passed", StopSeq: 5, StopID: "s5", ScheduledSec: nowSec + 60},         // veh seq 10 > 5 -> drop
+		{TripID: "trip_at_stop", StopSeq: 5, StopID: "s5", ScheduledSec: nowSec + 60},        // veh seq 5 == 5 -> keep at +1m
+		{TripID: "trip_abs_time", StopSeq: 5, StopID: "s5", ScheduledSec: nowSec + 30},       // absTime = now+3m -> keep at +3m
+	}
+
+	got := svc.ApplyLiveDelays("T", deps, now)
+	if len(got) != 4 {
+		t.Fatalf("expected 4 kept departures, got %d: %+v", len(got), got)
+	}
+	wantOrder := []string{"trip_grace", "trip_at_stop", "trip_late", "trip_abs_time"}
+	for i, wantID := range wantOrder {
+		if got[i].TripID != wantID {
+			t.Fatalf("index %d: want %s, got %s (full: %+v)", i, wantID, got[i].TripID, got)
+		}
+	}
+	if got[0].MinutesUntil != 0 {
+		t.Fatalf("expected grace trip MinutesUntil=0, got %d", got[0].MinutesUntil)
+	}
+	if !got[2].IsLive || got[2].MinutesUntil != 2 || got[2].LiveTime != "18:57" {
+		t.Fatalf("unexpected late trip: %+v", got[2])
+	}
+	if !got[3].IsLive || got[3].MinutesUntil != 3 || got[3].LiveTime != "18:58" || got[3].DelaySec == nil || *got[3].DelaySec != 150 {
+		t.Fatalf("unexpected abs time trip: %+v", got[3])
+	}
+
+	// All expired must return non-nil empty slice.
+	empty := svc.ApplyLiveDelays("T", []db.Departure{{TripID: "old", StopSeq: 1, ScheduledSec: nowSec - 90}}, now)
+	if empty == nil || len(empty) != 0 {
+		t.Fatalf("expected non-nil empty slice, got %#v", empty)
 	}
 }

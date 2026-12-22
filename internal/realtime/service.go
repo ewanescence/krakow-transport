@@ -21,25 +21,26 @@ var rtFeeds = []string{"T", "A", "M"}
 
 // Vehicle is the enriched live transit vehicle sent to API and SSE clients.
 type Vehicle struct {
-	ID           string  `json:"id"`
-	Feed         string  `json:"feed"`
-	RouteID      string  `json:"routeId"`
-	ShortName    string  `json:"shortName"`
-	TripID       string  `json:"tripId,omitempty"`
-	DirectionID  int     `json:"directionId"`
-	Headsign     string  `json:"headsign,omitempty"`
-	Mode         string  `json:"mode"`
-	IsNight      bool    `json:"isNight"`
-	Operator     string  `json:"operator"`
-	Label        string  `json:"label,omitempty"`
-	Lat          float64 `json:"lat"`
-	Lon          float64 `json:"lon"`
-	Bearing      float64 `json:"bearing"`
-	Speed        float64 `json:"speed,omitempty"`
-	NextStopID   string  `json:"nextStopId,omitempty"`
-	NextStopName string  `json:"nextStopName,omitempty"`
-	DelaySec     *int    `json:"delaySec,omitempty"`
-	Timestamp    int64   `json:"timestamp"`
+	ID                  string  `json:"id"`
+	Feed                string  `json:"feed"`
+	RouteID             string  `json:"routeId"`
+	ShortName           string  `json:"shortName"`
+	TripID              string  `json:"tripId,omitempty"`
+	DirectionID         int     `json:"directionId"`
+	Headsign            string  `json:"headsign,omitempty"`
+	Mode                string  `json:"mode"`
+	IsNight             bool    `json:"isNight"`
+	Operator            string  `json:"operator"`
+	Label               string  `json:"label,omitempty"`
+	Lat                 float64 `json:"lat"`
+	Lon                 float64 `json:"lon"`
+	Bearing             float64 `json:"bearing"`
+	Speed               float64 `json:"speed,omitempty"`
+	CurrentStopSequence uint32  `json:"currentStopSequence,omitempty"`
+	NextStopID          string  `json:"nextStopId,omitempty"`
+	NextStopName        string  `json:"nextStopName,omitempty"`
+	DelaySec            *int    `json:"delaySec,omitempty"`
+	Timestamp           int64   `json:"timestamp"`
 }
 
 // Snapshot is the JSON payload broadcast over SSE and returned by /api/vehicles.
@@ -500,19 +501,20 @@ func parseAlerts(feed string, entities []gtfsrt.FeedEntity, nowUnix uint64) []Al
 
 func enrichVehicle(feed, id string, vp *gtfsrt.VehiclePosition, lookup *db.RealtimeLookup, delays map[string]tripDelayInfo) Vehicle {
 	v := Vehicle{
-		ID:          id,
-		Feed:        feed,
-		TripID:      vp.Trip.TripID,
-		RouteID:     vp.Trip.RouteID,
-		Label:       vp.Vehicle.Label,
-		Lat:         float64(vp.Position.Latitude),
-		Lon:         float64(vp.Position.Longitude),
-		NextStopID:  vp.StopID,
-		Timestamp:   int64(vp.Timestamp),
-		Mode:        defaultMode(feed),
-		Operator:    defaultOperator(feed),
-		ShortName:   vp.Trip.RouteID,
-		DirectionID: 0,
+		ID:                  id,
+		Feed:                feed,
+		TripID:              vp.Trip.TripID,
+		RouteID:             vp.Trip.RouteID,
+		Label:               vp.Vehicle.Label,
+		Lat:                 float64(vp.Position.Latitude),
+		Lon:                 float64(vp.Position.Longitude),
+		CurrentStopSequence: vp.CurrentStopSequence,
+		NextStopID:          vp.StopID,
+		Timestamp:           int64(vp.Timestamp),
+		Mode:                defaultMode(feed),
+		Operator:            defaultOperator(feed),
+		ShortName:           vp.Trip.RouteID,
+		DirectionID:         0,
 	}
 	if vp.Trip.DirectionID != nil {
 		v.DirectionID = int(*vp.Trip.DirectionID)
@@ -644,44 +646,105 @@ func (s *Service) AlertsByLine(feed, routeID string) []Alert {
 	return out
 }
 
-// ApplyLiveDelays annotates scheduled departures with real-time delay estimates from TripUpdates.
-func (s *Service) ApplyLiveDelays(feed string, deps []db.Departure, now time.Time) {
+// ApplyLiveDelays annotates scheduled departures with real-time delay estimates from TripUpdates,
+// drops departures whose live vehicle already passed the stop or whose effective departure time
+// is more than 30 seconds in the past, re-sorts by effective time, and caps to 12 entries.
+func (s *Service) ApplyLiveDelays(feed string, deps []db.Departure, now time.Time) []db.Departure {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	nowSec := now.Hour()*3600 + now.Minute()*60 + now.Second()
-	for i := range deps {
-		td, ok := s.delays[db.LookupKey(feed, deps[i].TripID)]
-		if !ok {
+
+	passedSeq := make(map[string]uint32)
+	for _, cv := range s.cache {
+		v := cv.vehicle
+		if v.Feed != feed || v.TripID == "" || v.CurrentStopSequence == 0 {
 			continue
 		}
-		var delaySec *int
-		if sd, ok := td.byStopSeq[uint32(deps[i].StopSeq)]; ok && sd.delaySec != nil {
-			delaySec = sd.delaySec
-		} else if sd, ok := td.byStopID[deps[i].StopID]; ok && sd.delaySec != nil {
-			delaySec = sd.delaySec
-		} else if td.tripDelay != nil {
-			delaySec = td.tripDelay
-		}
-		if delaySec == nil {
-			continue
-		}
-		d := *delaySec
-		deps[i].DelaySec = &d
-		deps[i].IsLive = true
-		liveSec := deps[i].ScheduledSec + d
-		if liveSec < 0 {
-			liveSec = 0
-		}
-		h := (liveSec / 3600) % 24
-		m := (liveSec % 3600) / 60
-		deps[i].LiveTime = fmt.Sprintf("%02d:%02d", h, m)
-		diff := liveSec - nowSec
-		if diff <= 0 {
-			deps[i].MinutesUntil = 0
-		} else {
-			deps[i].MinutesUntil = (diff + 30) / 60
+		if v.CurrentStopSequence > passedSeq[v.TripID] {
+			passedSeq[v.TripID] = v.CurrentStopSequence
 		}
 	}
+
+	nowSec := now.Hour()*3600 + now.Minute()*60 + now.Second()
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+
+	type enriched struct {
+		dep          db.Departure
+		effectiveSec int
+	}
+	kept := make([]enriched, 0, len(deps))
+
+	for _, dep := range deps {
+		if seq, ok := passedSeq[dep.TripID]; ok && dep.StopSeq > 0 && seq > uint32(dep.StopSeq) {
+			continue
+		}
+
+		effectiveSec := dep.ScheduledSec
+		if td, ok := s.delays[db.LookupKey(feed, dep.TripID)]; ok {
+			var resolved bool
+			var d int
+			if sd, ok := td.byStopSeq[uint32(dep.StopSeq)]; ok && (sd.delaySec != nil || sd.timeSec != nil) {
+				if sd.delaySec != nil {
+					d = *sd.delaySec
+				} else {
+					liveSec := int(time.Unix(*sd.timeSec, 0).In(now.Location()).Sub(dayStart).Seconds())
+					d = liveSec - dep.ScheduledSec
+				}
+				resolved = true
+			} else if sd, ok := td.byStopID[dep.StopID]; ok && (sd.delaySec != nil || sd.timeSec != nil) {
+				if sd.delaySec != nil {
+					d = *sd.delaySec
+				} else {
+					liveSec := int(time.Unix(*sd.timeSec, 0).In(now.Location()).Sub(dayStart).Seconds())
+					d = liveSec - dep.ScheduledSec
+				}
+				resolved = true
+			} else if td.tripDelay != nil {
+				d = *td.tripDelay
+				resolved = true
+			}
+			if resolved {
+				delayCopy := d
+				dep.DelaySec = &delayCopy
+				dep.IsLive = true
+				liveSec := dep.ScheduledSec + d
+				if liveSec < 0 {
+					liveSec = 0
+				}
+				effectiveSec = liveSec
+				h := (liveSec / 3600) % 24
+				m := (liveSec % 3600) / 60
+				dep.LiveTime = fmt.Sprintf("%02d:%02d", h, m)
+			}
+		}
+
+		if effectiveSec < nowSec-30 {
+			continue
+		}
+
+		diff := effectiveSec - nowSec
+		if diff <= 0 {
+			dep.MinutesUntil = 0
+		} else {
+			dep.MinutesUntil = (diff + 30) / 60
+		}
+		kept = append(kept, enriched{dep: dep, effectiveSec: effectiveSec})
+	}
+
+	sort.Slice(kept, func(i, j int) bool {
+		if kept[i].effectiveSec != kept[j].effectiveSec {
+			return kept[i].effectiveSec < kept[j].effectiveSec
+		}
+		return kept[i].dep.ScheduledSec < kept[j].dep.ScheduledSec
+	})
+
+	if len(kept) > 12 {
+		kept = kept[:12]
+	}
+	out := make([]db.Departure, len(kept))
+	for i, k := range kept {
+		out[i] = k.dep
+	}
+	return out
 }
 
 // Status returns per-feed health information.

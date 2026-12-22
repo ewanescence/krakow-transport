@@ -181,7 +181,7 @@ func (s *Server) handleSchedule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if dayType == "today" && len(sched.Upcoming) > 0 {
-		s.rt.ApplyLiveDelays(feed, sched.Upcoming, now)
+		sched.Upcoming = s.rt.ApplyLiveDelays(feed, sched.Upcoming, now)
 	}
 
 	w.Header().Set("Cache-Control", "no-cache")

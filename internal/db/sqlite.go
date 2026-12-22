@@ -538,7 +538,7 @@ func (s *SQLiteStore) GetStopSchedule(ctx context.Context, feed, routeID string,
 			yestDeps, err := s.queryDepartures(ctx, feed, routeID, directionID, stopID, yestSvcs)
 			if err == nil {
 				for _, d := range yestDeps {
-					if d.ScheduledSec >= 86400 && d.ScheduledSec-86400 >= nowSec-300 {
+					if d.ScheduledSec >= 86400 && d.ScheduledSec-86400 >= nowSec-600 {
 						relSec := d.ScheduledSec - 86400
 						d.ScheduledSec = relSec
 						d.ScheduledTime = formatClock(relSec)
@@ -549,7 +549,7 @@ func (s *SQLiteStore) GetStopSchedule(ctx context.Context, feed, routeID string,
 			}
 		}
 		for _, d := range dayDeps {
-			if d.ScheduledSec >= nowSec-300 {
+			if d.ScheduledSec >= nowSec-600 {
 				d.MinutesUntil = roundMinutesUntil(d.ScheduledSec - nowSec)
 				upcoming = append(upcoming, d)
 			}
@@ -557,8 +557,8 @@ func (s *SQLiteStore) GetStopSchedule(ctx context.Context, feed, routeID string,
 		sort.Slice(upcoming, func(i, j int) bool {
 			return upcoming[i].ScheduledSec < upcoming[j].ScheduledSec
 		})
-		if len(upcoming) > 12 {
-			upcoming = upcoming[:12]
+		if len(upcoming) > 24 {
+			upcoming = upcoming[:24]
 		}
 		if upcoming != nil {
 			out.Upcoming = upcoming

@@ -7,22 +7,18 @@ const STYLES = {
   dark: 'https://tiles.openfreemap.org/styles/dark',
 };
 
-// Official City of Kraków & KMK high-contrast signage palette (RGAA AA/AAA).
+// Zero-red high-contrast Kraków civic signage palette (RGAA AA/AAA).
 const PALETTE = {
   light: {
     tram: '#005a99',
-    bus: '#b80f2a',
-    night: '#111827',
-    nightBorder: '#ffcc00',
+    bus: '#0b6b58',
     halo: '#ffffff',
     stopFill: '#ffffff',
     stopText: '#111827',
   },
   dark: {
     tram: '#2f8edb',
-    bus: '#f05265',
-    night: '#0d1117',
-    nightBorder: '#ffcc00',
+    bus: '#2dd4bf',
     halo: '#0d1117',
     stopFill: '#0d1117',
     stopText: '#f0f6fc',
@@ -259,8 +255,6 @@ export class LineMap {
     const badges = [
       ['badge-tram', pal.tram, pal.halo, this.theme === 'dark' ? '#0d1117' : '#ffffff', 'tram'],
       ['badge-bus', pal.bus, pal.halo, this.theme === 'dark' ? '#0d1117' : '#ffffff', 'bus'],
-      ['badge-night-tram', pal.night, pal.nightBorder, pal.nightBorder, 'tram'],
-      ['badge-night-bus', pal.night, pal.nightBorder, pal.nightBorder, 'bus'],
     ];
     for (const [name, fill, border, fg, mode] of badges) {
       if (this.map.hasImage(name)) this.map.removeImage(name);
@@ -395,7 +389,7 @@ export class LineMap {
           'text-ignore-placement': true,
         },
         paint: {
-          'text-color': ['case', ['get', 'isNight'], pal.nightBorder, this.theme === 'dark' ? '#0d1117' : '#ffffff'],
+          'text-color': this.theme === 'dark' ? '#0d1117' : '#ffffff',
         },
       });
     }
@@ -626,7 +620,7 @@ export class LineMap {
     if (!this.ready) return;
     const pal = PALETTE[this.theme] || PALETTE.light;
     const lineColor = this.line
-      ? (this.line.isNight ? pal.nightBorder : this.line.mode === 'tram' ? pal.tram : pal.bus)
+      ? (this.line.mode === 'tram' ? pal.tram : pal.bus)
       : pal.tram;
 
     const shapeSrc = this.map.getSource('route-shapes');
@@ -704,9 +698,7 @@ export class LineMap {
         followLngLat = [lon, lat];
       }
 
-      const icon = v.isNight
-        ? (v.mode === 'tram' ? 'badge-night-tram' : 'badge-night-bus')
-        : (v.mode === 'tram' ? 'badge-tram' : 'badge-bus');
+      const icon = v.mode === 'tram' ? 'badge-tram' : 'badge-bus';
 
       features.push({
         type: 'Feature',
@@ -714,7 +706,6 @@ export class LineMap {
           id,
           shortName: v.shortName,
           icon,
-          isNight: Boolean(v.isNight),
           selected: isSelected,
         },
         geometry: { type: 'Point', coordinates: [lon, lat] },
@@ -741,26 +732,22 @@ export class LineMap {
   }
 
   _vehiclePopupHTML(v) {
-    const badgeClass = v.isNight ? 'night' : v.mode === 'tram' ? 'tram' : 'bus';
-    const modeLabel = v.isNight ? t(this.lang, 'night') : t(this.lang, v.mode);
+    const badgeClass = v.mode === 'tram' ? 'tram' : 'bus';
+    const modeLabel = t(this.lang, v.mode);
     const delayMin = typeof v.delaySec === 'number' ? Math.round(v.delaySec / 60) : null;
     const delayBadge = delayMin === null
       ? ''
       : delayMin === 0
         ? `<span class="status-chip ontime">${escapeHtml(t(this.lang, 'onTime'))}</span>`
         : `<span class="status-chip ${delayMin > 0 ? 'late' : 'early'}">${escapeHtml(t(this.lang, 'delayMin', delayMin))}</span>`;
-    const gpsAgeSec = v.timestamp > 0 ? Math.max(0, Math.round(Date.now() / 1000 - v.timestamp)) : null;
 
     return `
       <div class="popup-head">
         <span class="line-badge ${badgeClass}">${escapeHtml(v.shortName)}</span>
         <div class="popup-title">${escapeHtml(v.headsign || modeLabel)}</div>
       </div>
-      <div class="popup-row"><span>${escapeHtml(t(this.lang, 'operator'))}</span><strong>${escapeHtml(v.operator)}</strong></div>
       ${v.nextStopName ? `<div class="popup-row"><span>${escapeHtml(t(this.lang, 'nextStop'))}</span><strong>${escapeHtml(v.nextStopName)}</strong></div>` : ''}
       ${delayBadge ? `<div class="popup-row"><span>${escapeHtml(t(this.lang, 'delay'))}</span>${delayBadge}</div>` : ''}
-      ${v.label ? `<div class="popup-row"><span>${escapeHtml(t(this.lang, 'vehicle'))}</span><span>${escapeHtml(v.label)}</span></div>` : ''}
-      ${gpsAgeSec !== null ? `<div class="popup-row"><span>${escapeHtml(t(this.lang, 'lastGps'))}</span><span>${escapeHtml(t(this.lang, 'updatedAgo', gpsAgeSec))}</span></div>` : ''}
     `;
   }
 

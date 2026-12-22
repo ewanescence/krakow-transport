@@ -34,7 +34,6 @@ const state = {
   nearestStopId: null,
   incomingSchedule: null,
   incomingLoading: false,
-  incomingUpdatedAt: '',
   regularDayType: defaultDayType(),
   regularSchedule: null,
   regularLoading: false,
@@ -47,7 +46,6 @@ const state = {
 
 let lineMap = null;
 let incomingTimer = null;
-let mapAgeTimer = null;
 
 function detectTheme() {
   const saved = localStorage.getItem('krakow_theme');
@@ -136,7 +134,6 @@ const linesContainer = document.getElementById('lines-container');
 const detailShell = document.getElementById('detail-shell');
 const statusBadge = document.getElementById('status-badge');
 const statusText = document.getElementById('status-text');
-const vehicleTotalEl = document.getElementById('vehicle-total');
 const offlineBanner = document.getElementById('offline-banner');
 const searchInput = document.getElementById('search-input');
 const searchClear = document.getElementById('search-clear');
@@ -246,10 +243,9 @@ function updateFollowBar(veh) {
     }
     return;
   }
-  const label = veh.label || veh.shortName;
   const detailText = veh.nextStopName
-    ? `${t(state.lang, 'followingVehicle', label)} · ${veh.nextStopName}`
-    : t(state.lang, 'followingVehicle', label);
+    ? `${t(state.lang, 'following')} · ${veh.nextStopName}`
+    : t(state.lang, 'followingVehicle', `${t(state.lang, veh.mode)} ${veh.shortName}`);
   mapFollowInfo.innerHTML = `
     <span class="line-badge ${badgeClass(veh)}">${escapeHtml(veh.shortName)}</span>
     <span>${escapeHtml(detailText)}</span>
@@ -281,7 +277,7 @@ function renderMapVehiclesPanel() {
 
   const list = state.vehicles
     .filter((v) => v.feed === feed && v.routeId === routeId && v.directionId === dirId)
-    .sort((a, b) => String(a.label || a.id).localeCompare(String(b.label || b.id), undefined, { numeric: true }));
+    .sort((a, b) => (a.currentStopSequence || 0) - (b.currentStopSequence || 0));
 
   if (list.length === 0) {
     mapVehiclesPanel.innerHTML = `<p class="empty-block" style="border:none;padding:14px 12px">${escapeHtml(t(state.lang, 'noVehiclesList'))}</p>`;
@@ -299,13 +295,13 @@ function renderMapVehiclesPanel() {
           : delayMin === 0
             ? `<span class="status-chip ontime">${escapeHtml(t(state.lang, 'onTime'))}</span>`
             : `<span class="status-chip ${delayMin > 0 ? 'late' : 'early'}">${escapeHtml(t(state.lang, 'delayMin', delayMin))}</span>`;
-        const title = v.label ? `${t(state.lang, v.mode)} #${v.label}` : `${t(state.lang, v.mode)} ${v.shortName}`;
-        const sub = v.nextStopName ? `→ ${v.nextStopName}` : (v.headsign || v.operator);
+        const title = v.nextStopName ? `→ ${v.nextStopName}` : `${t(state.lang, v.mode)} ${v.shortName}`;
+        const sub = v.headsign || '';
         return `
           <button class="map-veh-item ${v.id === followedId ? 'active' : ''}" type="button" data-map-veh-id="${escapeHtml(v.id)}">
             <span class="map-veh-main">
               <span class="map-veh-title">${escapeHtml(title)}</span>
-              <span class="map-veh-sub">${escapeHtml(sub)}</span>
+              ${sub ? `<span class="map-veh-sub">${escapeHtml(sub)}</span>` : ''}
             </span>
             ${badge}
           </button>
@@ -343,13 +339,6 @@ function lineVehiclesCount(feed, routeId) {
   return state.vehicles.filter((v) => v.feed === feed && v.routeId === routeId).length;
 }
 
-function formatClockNow() {
-  return new Date().toLocaleTimeString(state.lang === 'pl' ? 'pl-PL' : 'en-GB', {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
 function setView(view) {
   const prevView = state.view;
   state.view = view;
@@ -371,10 +360,8 @@ function setView(view) {
   }
 
   if (view === 'map') {
-    startMapAgeTimer();
     btnBackDetail.focus({ preventScroll: true });
   } else {
-    stopMapAgeTimer();
     if (prevView === 'map' && view === 'detail') {
       const openBtn = detailShell.querySelector('#btn-open-map');
       if (openBtn) openBtn.focus({ preventScroll: true });
@@ -384,34 +371,13 @@ function setView(view) {
   }
 }
 
-function startMapAgeTimer() {
-  stopMapAgeTimer();
-  mapAgeTimer = setInterval(() => {
-    if (state.view === 'map' && state.detail) {
-      updateMapAgeLabel();
-    }
-  }, 1000);
-}
-
-function stopMapAgeTimer() {
-  clearInterval(mapAgeTimer);
-  mapAgeTimer = null;
-}
-
-function updateMapAgeLabel() {
-  const el = mapLineMeta.querySelector('[data-map-age]');
-  if (!el || !state.lastSnapshotAt) return;
-  const ageSec = Math.max(0, Math.floor((Date.now() - state.lastSnapshotAt) / 1000));
-  el.textContent = `· ${t(state.lang, 'updatedAgo', ageSec)}`;
-}
-
 function startIncomingTimer() {
   stopIncomingTimer();
   incomingTimer = setInterval(() => {
     if (state.view === 'detail' && state.detail && state.selectedStopId && document.visibilityState === 'visible') {
       loadIncoming(true);
     }
-  }, 30000);
+  }, 20000);
 }
 
 function stopIncomingTimer() {
@@ -442,11 +408,6 @@ function updateLiveCountsUI() {
     const { feed, routeId } = state.detail.line;
     const total = lineVehiclesCount(feed, routeId);
     state.detail.line.activeVehicles = total;
-    const countEl = detailShell.querySelector('[data-detail-active-count]');
-    if (countEl) {
-      countEl.textContent = t(state.lang, 'activeVehicles', total);
-      countEl.classList.toggle('live', total > 0);
-    }
     const dir = activeDirection();
     const dirCount = dir ? directionVehiclesCount(dir.id) : 0;
     const mapBtnCount = detailShell.querySelector('[data-map-dir-count]');
@@ -570,7 +531,6 @@ async function openLineDetail(feed, routeId, showMapAfter = false) {
     state.nearestStopId = null;
     state.incomingSchedule = null;
     state.regularSchedule = null;
-    state.incomingUpdatedAt = '';
     state.regularDayType = defaultDayType();
     setView(showMapAfter ? 'map' : 'detail');
     detailShell.innerHTML = `<div class="empty-card card">${escapeHtml(t(state.lang, 'loadingLines'))}</div>`;
@@ -622,7 +582,6 @@ async function loadIncoming(silent = false) {
     const sched = await fetchStopSchedule(state.detail.line.feed, state.detail.line.routeId, reqDir, reqStop, 'today');
     if (state.selectedKey !== reqKey || state.selectedStopId !== reqStop || (activeDirection()?.id ?? 0) !== reqDir) return;
     state.incomingSchedule = sched;
-    state.incomingUpdatedAt = formatClockNow();
   } catch {
     if (!silent) state.incomingSchedule = null;
   } finally {
@@ -668,7 +627,6 @@ async function openMapOverlay() {
     fetchVehicles().then((snap) => {
       state.vehicles = snap.vehicles || [];
       state.lastSnapshotAt = Date.now();
-      vehicleTotalEl.textContent = state.vehicles.length > 0 ? `· ${state.vehicles.length}` : '';
       updateLiveCountsUI();
     }).catch(() => {});
   }
@@ -744,9 +702,6 @@ function syncMapOverlayUI() {
   const totalLineCount = lineVehiclesCount(line.feed, line.routeId);
   const otherCount = Math.max(0, totalLineCount - dirCount);
 
-  const ageText = state.lastSnapshotAt
-    ? `· ${t(state.lang, 'updatedAgo', Math.max(0, Math.floor((Date.now() - state.lastSnapshotAt) / 1000)))}`
-    : '';
   const lineName = `${t(state.lang, line.mode)} ${line.shortName}`;
   mapSrHeading.textContent = t(state.lang, 'mapHeading', lineName);
   const backLabel = t(state.lang, 'lineShortLabel', line.shortName);
@@ -756,7 +711,6 @@ function syncMapOverlayUI() {
   mapLineMeta.innerHTML = `
     <span class="line-badge ${badgeClass(line)}" aria-hidden="true">${escapeHtml(line.shortName)}</span>
     <span>${escapeHtml(t(state.lang, 'activeVehicles', dirCount))}</span>
-    <span data-map-age>${escapeHtml(ageText)}</span>
   `;
 
   if (dirs.length > 1) {
@@ -832,14 +786,24 @@ const stream = new VehicleStream({
   onSnapshot: (snap) => {
     state.vehicles = snap.vehicles || [];
     state.lastSnapshotAt = Date.now();
-    vehicleTotalEl.textContent = state.vehicles.length > 0 ? `· ${state.vehicles.length}` : '';
     updateLiveCountsUI();
   },
   onStatus: (status) => {
-    statusBadge.className = `status-tag ${status === 'connected' ? 'connected' : status === 'offline' ? 'offline' : 'connecting'}`;
-    statusText.textContent = t(state.lang, status === 'connected' ? 'live' : status);
+    if (status === 'connected') {
+      statusBadge.classList.add('hidden');
+      statusBadge.className = 'status-tag connected hidden';
+    } else {
+      statusBadge.className = `status-tag ${status === 'offline' ? 'offline' : 'connecting'}`;
+      statusText.textContent = t(state.lang, status);
+    }
     offlineBanner.classList.toggle('hidden', navigator.onLine);
   },
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.view === 'detail' && state.detail && state.selectedStopId) {
+    loadIncoming(true);
+  }
 });
 
 // UI events: WAI-ARIA mode tabs with roving keyboard arrow navigation (RGAA 7.1 / 7.3)

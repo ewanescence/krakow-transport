@@ -9,7 +9,6 @@ const LOCATE_SVG = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" 
 const ARROW_RIGHT_SVG = '<svg class="incoming-arrow" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>';
 
 export function badgeClass(line) {
-  if (line.isNight) return 'night';
   return line.mode === 'tram' ? 'tram' : 'bus';
 }
 
@@ -25,9 +24,7 @@ function searchScore(line, q) {
 function lineAriaLabel(line, lang) {
   const mode = t(lang, line.mode);
   const parts = [`${mode} ${line.shortName}`];
-  if (line.isNight) parts.push(t(lang, 'night'));
   if (line.endpoints && line.endpoints.length > 0) parts.push(line.endpoints.join(' – '));
-  parts.push(t(lang, 'activeVehicles', line.activeVehicles));
   if (line.hasAlerts) parts.push(t(lang, 'alertActiveSr'));
   return parts.join(', ');
 }
@@ -36,7 +33,6 @@ function renderPlateTile(line, lang) {
   const key = `${line.feed}:${line.routeId}`;
   const cls = badgeClass(line);
   const classes = ['plate-tile', cls];
-  if (line.activeVehicles > 0) classes.push('is-active-service');
   if (line.hasAlerts) classes.push('has-alert');
   return `<button class="${classes.join(' ')}" type="button" data-line-key="${escapeHtml(key)}" aria-label="${escapeHtml(lineAriaLabel(line, lang))}">${escapeHtml(line.shortName)}</button>`;
 }
@@ -44,22 +40,17 @@ function renderPlateTile(line, lang) {
 function renderSearchRow(line, lang) {
   const key = `${line.feed}:${line.routeId}`;
   const cls = badgeClass(line);
-  const ep = (line.endpoints || []).join(' ↔ ') || t(lang, line.mode);
-  const subParts = [t(lang, line.mode)];
-  if (line.isNight) subParts.push(t(lang, 'night'));
-  if (line.operator === 'Mobilis') subParts.push('Mobilis');
+  const terminals = (line.endpoints && line.endpoints.length > 0)
+    ? line.endpoints.slice(0, 2)
+    : [t(lang, line.mode)];
 
   return `
     <button class="line-row" type="button" data-line-key="${escapeHtml(key)}" aria-label="${escapeHtml(lineAriaLabel(line, lang))}">
       <span class="line-badge ${cls}" aria-hidden="true">${escapeHtml(line.shortName)}</span>
-      <span class="line-row-meta">
-        <span class="line-row-endpoints">${escapeHtml(ep)}</span>
-        <span class="line-row-sub">${escapeHtml(subParts.join(' · '))}</span>
+      <span class="line-row-terminals">
+        ${terminals.map((name) => `<span class="terminal-line">${escapeHtml(name)}</span>`).join('')}
       </span>
-      <span class="line-row-right">
-        ${line.hasAlerts ? `${ALERT_SVG}<span class="sr-only">${escapeHtml(t(lang, 'alertActiveSr'))}</span>` : ''}
-        <span class="status-chip ${line.activeVehicles > 0 ? 'live' : ''}">${escapeHtml(t(lang, 'activeVehicles', line.activeVehicles))}</span>
-      </span>
+      ${line.hasAlerts ? `<span class="line-row-right">${ALERT_SVG}<span class="sr-only">${escapeHtml(t(lang, 'alertActiveSr'))}</span></span>` : ''}
     </button>
   `;
 }
@@ -74,7 +65,6 @@ export function renderHomeLines(container, lines, { lang, filter, query, onSelec
   let filtered = lines.filter((line) => {
     if (filter === 'tram' && line.mode !== 'tram') return false;
     if (filter === 'bus' && line.mode !== 'bus') return false;
-    if (filter === 'night' && !line.isNight) return false;
     if (!q) return true;
     return searchScore(line, q) < 99;
   });
@@ -94,23 +84,19 @@ export function renderHomeLines(container, lines, { lang, filter, query, onSelec
     });
     container.innerHTML = `<div class="search-rows">${filtered.map((l) => renderSearchRow(l, lang)).join('')}</div>`;
   } else if (filter === 'all') {
-    const trams = filtered.filter((l) => l.mode === 'tram' && !l.isNight);
-    const buses = filtered.filter((l) => l.mode === 'bus' && !l.isNight);
-    const night = filtered.filter((l) => l.isNight);
+    const trams = filtered.filter((l) => l.mode === 'tram');
+    const buses = filtered.filter((l) => l.mode === 'bus');
     const sections = [];
     if (trams.length) {
-      sections.push(`<section class="lines-section" aria-labelledby="sec-trams"><h2 id="sec-trams" class="section-heading">${escapeHtml(t(lang, 'sectionTrams'))} · ${trams.length}</h2><div class="plate-matrix">${trams.map((l) => renderPlateTile(l, lang)).join('')}</div></section>`);
+      sections.push(`<section class="lines-section" aria-labelledby="sec-trams"><h2 id="sec-trams" class="section-heading">${escapeHtml(t(lang, 'sectionTrams'))}</h2><div class="plate-matrix">${trams.map((l) => renderPlateTile(l, lang)).join('')}</div></section>`);
     }
     if (buses.length) {
-      sections.push(`<section class="lines-section" aria-labelledby="sec-buses"><h2 id="sec-buses" class="section-heading">${escapeHtml(t(lang, 'sectionBuses'))} · ${buses.length}</h2><div class="plate-matrix">${buses.map((l) => renderPlateTile(l, lang)).join('')}</div></section>`);
-    }
-    if (night.length) {
-      sections.push(`<section class="lines-section" aria-labelledby="sec-night"><h2 id="sec-night" class="section-heading">${escapeHtml(t(lang, 'sectionNight'))} · ${night.length}</h2><div class="plate-matrix">${night.map((l) => renderPlateTile(l, lang)).join('')}</div></section>`);
+      sections.push(`<section class="lines-section" aria-labelledby="sec-buses"><h2 id="sec-buses" class="section-heading">${escapeHtml(t(lang, 'sectionBuses'))}</h2><div class="plate-matrix">${buses.map((l) => renderPlateTile(l, lang)).join('')}</div></section>`);
     }
     container.innerHTML = sections.join('');
   } else {
-    const headingKey = filter === 'tram' ? 'sectionTrams' : filter === 'bus' ? 'sectionBuses' : 'sectionNight';
-    container.innerHTML = `<section class="lines-section" aria-labelledby="sec-filtered"><h2 id="sec-filtered" class="section-heading">${escapeHtml(t(lang, headingKey))} · ${filtered.length}</h2><div class="plate-matrix">${filtered.map((l) => renderPlateTile(l, lang)).join('')}</div></section>`;
+    const headingKey = filter === 'tram' ? 'sectionTrams' : 'sectionBuses';
+    container.innerHTML = `<section class="lines-section" aria-labelledby="sec-filtered"><h2 id="sec-filtered" class="section-heading">${escapeHtml(t(lang, headingKey))}</h2><div class="plate-matrix">${filtered.map((l) => renderPlateTile(l, lang)).join('')}</div></section>`;
   }
 
   container.querySelectorAll('[data-line-key]').forEach((btn) => {
@@ -121,9 +107,8 @@ export function renderHomeLines(container, lines, { lang, filter, query, onSelec
   });
 }
 
-export function formatStopOptionLabel(stop, index, nearestStopId, lang) {
-  const base = `${index + 1}. ${stop.name}`;
-  return stop.stopId === nearestStopId ? `${base} (${t(lang, 'nearestTag')})` : base;
+export function formatStopOptionLabel(stop, _index, nearestStopId, lang) {
+  return stop.stopId === nearestStopId ? `${stop.name} (${t(lang, 'nearestTag')})` : stop.name;
 }
 
 export function syncStopOptions(container, stops, selectedStopId, nearestStopId, lang) {
@@ -153,8 +138,6 @@ export function renderLineDetailShell(container, state, callbacks) {
   const stopIndex = Math.max(0, stops.findIndex((s) => s.stopId === selectedStopId));
   const cls = badgeClass(line);
   const lineTitle = `${t(lang, line.mode)} ${line.shortName}`;
-  const metaParts = [line.operator];
-  if (line.isNight) metaParts.push(t(lang, 'night'));
 
   const dirHTML = dirs.length > 0 ? `
     <div class="control-group">
@@ -178,14 +161,13 @@ export function renderLineDetailShell(container, state, callbacks) {
       <span class="line-badge ${cls}" aria-hidden="true">${escapeHtml(line.shortName)}</span>
       <div class="detail-title-group">
         <h1 class="detail-title">${escapeHtml(lineTitle)}</h1>
-        <p class="detail-meta">${escapeHtml(metaParts.join(' · '))} · <span data-detail-active-count>${escapeHtml(t(lang, 'activeInService', line.activeVehicles))}</span></p>
       </div>
     </div>
 
     <section class="controls-band" aria-label="${escapeHtml(t(lang, 'controlsTitle'))}">
       ${dirHTML}
       <div class="control-group">
-        <label class="control-label" for="stop-select">${escapeHtml(t(lang, 'stopLabel'))} (${stops.length})</label>
+        <label class="control-label" for="stop-select">${escapeHtml(t(lang, 'stopLabel'))}</label>
         <div class="stop-row-control">
           <button class="stop-step-btn" type="button" id="btn-prev-stop" title="${escapeHtml(t(lang, 'prevStop'))}" aria-label="${escapeHtml(t(lang, 'prevStop'))}" ${stopIndex <= 0 ? 'disabled' : ''}>${CHEV_LEFT_SVG}</button>
           <div class="stop-select-wrap">
@@ -273,7 +255,7 @@ export function updateAlertsCard(container, alerts, lang) {
 export function updateIncomingCard(container, state, callbacks) {
   const slot = container.querySelector('#card-incoming-slot');
   if (!slot || !state.detail) return;
-  const { detail, incomingSchedule, incomingLoading, incomingUpdatedAt, vehicles, lang } = state;
+  const { detail, incomingSchedule, incomingLoading, vehicles, lang } = state;
   const { feed, routeId } = detail.line;
   const titleKey = detail.line.mode === 'tram' ? 'incomingTrams' : 'incomingBuses';
 
@@ -297,13 +279,11 @@ export function updateIncomingCard(container, state, callbacks) {
       bodyHTML = list.map((d, idx) => {
         const hasVeh = d.tripId && liveTrips.has(d.tripId);
         const delayMin = typeof d.delaySec === 'number' ? Math.round(d.delaySec / 60) : null;
-        let badge;
+        let badge = '';
         if (d.isLive && delayMin !== null) {
           badge = delayMin === 0
             ? `<span class="status-chip ontime">${escapeHtml(t(lang, 'onTime'))}</span>`
             : `<span class="status-chip ${delayMin > 0 ? 'late' : 'early'}">${escapeHtml(t(lang, 'delayMin', delayMin))}</span>`;
-        } else {
-          badge = `<span class="status-chip">${escapeHtml(t(lang, 'scheduled'))}</span>`;
         }
         const displayTime = d.liveTime || d.scheduledTime;
         const showOrig = d.isLive && d.liveTime && d.liveTime !== d.scheduledTime;
@@ -329,7 +309,6 @@ export function updateIncomingCard(container, state, callbacks) {
   slot.innerHTML = `
     <div class="section-head">
       <h2 id="incoming-heading" class="section-heading" style="margin:0">${escapeHtml(t(lang, titleKey))}</h2>
-      ${incomingUpdatedAt ? `<span class="section-meta">${escapeHtml(t(lang, 'updatedLabel', incomingUpdatedAt))}</span>` : ''}
     </div>
     <div class="panel-body incoming-list ${incomingLoading ? 'is-loading' : ''}">
       ${bodyHTML}

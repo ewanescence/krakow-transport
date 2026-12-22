@@ -27,9 +27,8 @@
           <img src="/icons/icon.svg" alt="" width="30" height="30" class="brand-icon">
           <span class="brand-name" data-i18n="appTitle">Krakow Transport</span>
         </a>
-        <span id="status-badge" class="status-tag connecting" role="status" aria-live="polite">
+        <span id="status-badge" class="status-tag connecting hidden" role="status" aria-live="polite">
           <span id="status-text" data-i18n="connecting">Connecting…</span>
-          <span id="vehicle-total" class="vehicle-total"></span>
         </span>
       </div>
 
@@ -53,7 +52,6 @@
     <section id="view-home" class="page-view" aria-labelledby="home-heading">
       <div class="home-intro">
         <h1 id="home-heading" class="page-title" data-i18n="linesHeading">Lines</h1>
-        <p class="page-subtitle" data-i18n="linesSubtitle">Kraków public transport schedules &amp; live positions</p>
       </div>
 
       <div class="search-field">
@@ -69,7 +67,6 @@
         <button class="underline-tab active" data-filter="all" type="button" role="tab" aria-selected="true" tabindex="0" data-i18n="filterAll">All</button>
         <button class="underline-tab" data-filter="tram" type="button" role="tab" aria-selected="false" tabindex="-1" data-i18n="filterTrams">Trams</button>
         <button class="underline-tab" data-filter="bus" type="button" role="tab" aria-selected="false" tabindex="-1" data-i18n="filterBuses">Buses</button>
-        <button class="underline-tab" data-filter="night" type="button" role="tab" aria-selected="false" tabindex="-1" data-i18n="filterNight">Night</button>
       </div>
 
       <div id="lines-container" class="lines-container" role="region" aria-live="polite" aria-labelledby="home-heading">
